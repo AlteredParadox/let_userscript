@@ -1,6 +1,6 @@
 # LowEndTalk Compact — Modern (Graphite)
 
-A userscript that reskins and supercharges [LowEndTalk](https://lowendtalk.com): a dark graphite theme with accent colors, dense single-line discussion rows, and a set of power-user tools — user monitoring with Pushover alerts, category watching, per-user ignore, a reading pane, and more.
+A userscript that reskins [LowEndTalk](https://lowendtalk.com): a dark graphite theme with accent colors, dense single-line discussion rows, and a set of power-user tools — user monitoring with Pushover alerts, category watching, per-user ignore, a reading pane, and more.
 
 ## Installation
 
