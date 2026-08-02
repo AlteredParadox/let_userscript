@@ -6,7 +6,30 @@
 // @match        *://lowendtalk.com/*
 // @grant        none
 // @run-at       document-start
+// @license      AGPL-3.0-or-later
+// @homepageURL  https://github.com/AlteredParadox/let_userscript
+// @supportURL   https://github.com/AlteredParadox/let_userscript/issues
 // ==/UserScript==
+
+/*
+ * LowEndTalk Compact — Modern (Graphite)
+ * Copyright (C) 2026 AlteredParadox
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published
+ * by the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ *
+ * Source code: https://github.com/AlteredParadox/let_userscript
+ */
 
 (function () {
   "use strict";
@@ -3175,7 +3198,10 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
             '<button class="let-addbtn let-ignore-add-btn">Add</button>' +
             "</div>" +
             '<button class="let-settings-reset">Reset to Defaults</button>' +
-            '<button class="let-settings-reset let-test-toast">Test Notification</button>';
+            '<button class="let-settings-reset let-test-toast">Test Notification</button>' +
+            '<div class="let-flyout-footer" style="margin-top:10px">' +
+            '<a href="https://github.com/AlteredParadox/let_userscript" target="_blank" rel="noopener">Source Code (AGPL-3.0)</a>' +
+            "</div>";
           settingsWrap.appendChild(flyout);
 
           // --- appearance controls ---
