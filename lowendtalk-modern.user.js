@@ -1,11 +1,19 @@
 // ==UserScript==
 // @name         LowEndTalk Compact — Modern (Graphite)
 // @namespace    https://lowendtalk.com/
-// @version      4.0
+// @version      4.1
 // @description  Graphite-themed compact LowEndTalk: dark/light + accent picker, dense discussion rows, comment cards — with user monitoring, Pushover alerts, category watching and per-user ignore
 // @match        *://lowendtalk.com/*
-// @grant        none
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_deleteValue
+// @grant        GM_addValueChangeListener
+// @grant        GM_xmlhttpRequest
+// @grant        unsafeWindow
+// @connect      api.pushover.net
 // @run-at       document-start
+// @downloadURL  https://raw.githubusercontent.com/AlteredParadox/let_userscript/main/lowendtalk-modern.user.js
+// @updateURL    https://raw.githubusercontent.com/AlteredParadox/let_userscript/main/lowendtalk-modern.user.js
 // @license      AGPL-3.0-or-later
 // @homepageURL  https://github.com/AlteredParadox/let_userscript
 // @supportURL   https://github.com/AlteredParadox/let_userscript/issues
@@ -59,7 +67,7 @@
     offtopic: "#8b93a1",
   };
 
-  // --- Userscript Settings (persisted via localStorage) ---
+  // --- Userscript Settings (persisted via GM storage) ---
   var LET_DEFAULTS = {
     titleFontSize: 13,
     metaFontSize: 11,
@@ -87,7 +95,56 @@
     compact: false,
   };
   var LET_STORAGE_KEY = "let-modern-settings";
-  var LET_LEGACY_KEY = "let-compact-settings";
+  var LET_LAST_SEEN_KEY = "let-user-monitor-last-seen";
+  var LET_LEADER_KEY = "let-poll-leader";
+
+  // GM storage keeps Pushover credentials out of the site's localStorage
+  // (where any on-site XSS could read them) and lets tabs observe each
+  // other's writes via GM_addValueChangeListener. localStorage remains as a
+  // fallback so the script still runs under managers without GM_* APIs.
+  var HAS_GM =
+    typeof GM_getValue === "function" && typeof GM_setValue === "function";
+  function storeGet(key) {
+    try {
+      return HAS_GM ? GM_getValue(key, null) : localStorage.getItem(key);
+    } catch (e) {
+      return null;
+    }
+  }
+  function storeSet(key, value) {
+    try {
+      if (HAS_GM) GM_setValue(key, value);
+      else localStorage.setItem(key, value);
+    } catch (e) {}
+  }
+  function storeRemove(key) {
+    try {
+      if (HAS_GM) GM_deleteValue(key);
+      else localStorage.removeItem(key);
+    } catch (e) {}
+  }
+  function storeWatch(key, handler) {
+    if (HAS_GM && typeof GM_addValueChangeListener === "function") {
+      GM_addValueChangeListener(key, function (name, oldV, newV, remote) {
+        if (remote) handler(newV);
+      });
+    } else if (!HAS_GM) {
+      window.addEventListener("storage", function (e) {
+        if (e.key === key && e.storageArea === localStorage) handler(e.newValue);
+      });
+    }
+  }
+  // One-time move of a key out of the site's localStorage into GM storage.
+  function storeMigrate(key) {
+    if (!HAS_GM) return;
+    try {
+      var v = localStorage.getItem(key);
+      if (v != null) {
+        if (storeGet(key) == null) storeSet(key, v);
+        localStorage.removeItem(key);
+      }
+    } catch (e) {}
+  }
 
   var LET_CATEGORIES = [
     { key: "offers", slug: "offers", label: "Offers" },
@@ -98,69 +155,68 @@
     },
   ];
 
+  function normalizeSettings(s) {
+    return {
+      titleFontSize: Number(s.titleFontSize) || LET_DEFAULTS.titleFontSize,
+      metaFontSize: Number(s.metaFontSize) || LET_DEFAULTS.metaFontSize,
+      userMonitorInterval: Math.max(
+        30,
+        Number(s.userMonitorInterval) || LET_DEFAULTS.userMonitorInterval,
+      ),
+      userMonitorAutoOn: s.userMonitorAutoOn === true,
+      monitoredUsers:
+        Array.isArray(s.monitoredUsers) && s.monitoredUsers.length
+          ? s.monitoredUsers
+          : LET_DEFAULTS.monitoredUsers.slice(),
+      hideSidebar: s.hideSidebar === true,
+      pushEnabled: s.pushEnabled === true,
+      pushoverUser: s.pushoverUser || "",
+      pushoverToken: s.pushoverToken || "",
+      autoRefreshOn: s.autoRefreshOn === true,
+      autoRefreshSec: Number(s.autoRefreshSec) || LET_DEFAULTS.autoRefreshSec,
+      readingPane: s.readingPane === true,
+      ignoredUsers: Array.isArray(s.ignoredUsers) ? s.ignoredUsers : [],
+      ignoredText:
+        typeof s.ignoredText === "string"
+          ? s.ignoredText
+          : LET_DEFAULTS.ignoredText,
+      catNotifOffers: s.catNotifOffers === true,
+      catNotifTransfers: s.catNotifTransfers === true,
+      catNotifIntervalSec:
+        Number(s.catNotifIntervalSec) || LET_DEFAULTS.catNotifIntervalSec,
+      catNotifLastSeen:
+        s.catNotifLastSeen && typeof s.catNotifLastSeen === "object"
+          ? s.catNotifLastSeen
+          : {},
+      postCounter: s.postCounter !== false,
+      theme: s.theme === "light" ? "light" : "dark",
+      accent:
+        typeof s.accent === "string" && /^#[0-9a-f]{6}$/i.test(s.accent)
+          ? s.accent
+          : LET_DEFAULTS.accent,
+      sidebarMode:
+        s.sidebarMode === "column" ||
+        s.sidebarMode === "drawer" ||
+        s.sidebarMode === "hidden"
+          ? s.sidebarMode
+          : s.hideSidebar === true
+            ? "hidden"
+            : LET_DEFAULTS.sidebarMode,
+      compact: s.compact === true,
+    };
+  }
+
   function loadSettings() {
+    storeMigrate(LET_STORAGE_KEY);
     try {
-      // First run inherits whatever the classic compact script had stored, so
-      // Pushover credentials / monitored users / ignore lists carry over.
-      var raw =
-        localStorage.getItem(LET_STORAGE_KEY) ||
-        localStorage.getItem(LET_LEGACY_KEY);
-      var s = JSON.parse(raw);
-      if (s && typeof s === "object") {
-        return {
-          titleFontSize: Number(s.titleFontSize) || LET_DEFAULTS.titleFontSize,
-          metaFontSize: Number(s.metaFontSize) || LET_DEFAULTS.metaFontSize,
-          userMonitorInterval:
-            Number(s.userMonitorInterval) ||
-            Number(s.hcInterval) ||
-            LET_DEFAULTS.userMonitorInterval,
-          userMonitorAutoOn:
-            s.userMonitorAutoOn === true || s.hcAutoOn === true,
-          monitoredUsers:
-            Array.isArray(s.monitoredUsers) && s.monitoredUsers.length
-              ? s.monitoredUsers
-              : LET_DEFAULTS.monitoredUsers.slice(),
-          hideSidebar: s.hideSidebar === true,
-          pushEnabled: s.pushEnabled === true,
-          pushoverUser: s.pushoverUser || "",
-          pushoverToken: s.pushoverToken || "",
-          autoRefreshOn: s.autoRefreshOn === true,
-          autoRefreshSec:
-            Number(s.autoRefreshSec) || LET_DEFAULTS.autoRefreshSec,
-          readingPane: s.readingPane === true,
-          ignoredUsers: Array.isArray(s.ignoredUsers) ? s.ignoredUsers : [],
-          ignoredText: typeof s.ignoredText === "string" ? s.ignoredText : LET_DEFAULTS.ignoredText,
-          catNotifOffers: s.catNotifOffers === true,
-          catNotifTransfers: s.catNotifTransfers === true,
-          catNotifIntervalSec:
-            Number(s.catNotifIntervalSec) || LET_DEFAULTS.catNotifIntervalSec,
-          catNotifLastSeen:
-            s.catNotifLastSeen && typeof s.catNotifLastSeen === "object"
-              ? s.catNotifLastSeen
-              : {},
-          postCounter: s.postCounter !== false,
-          theme: s.theme === "light" ? "light" : "dark",
-          accent:
-            typeof s.accent === "string" && /^#[0-9a-f]{6}$/i.test(s.accent)
-              ? s.accent
-              : LET_DEFAULTS.accent,
-          sidebarMode:
-            s.sidebarMode === "column" ||
-            s.sidebarMode === "drawer" ||
-            s.sidebarMode === "hidden"
-              ? s.sidebarMode
-              : s.hideSidebar === true
-                ? "hidden"
-                : LET_DEFAULTS.sidebarMode,
-          compact: s.compact === true,
-        };
-      }
+      var s = JSON.parse(storeGet(LET_STORAGE_KEY));
+      if (s && typeof s === "object") return normalizeSettings(s);
     } catch (e) {}
     return Object.assign({}, LET_DEFAULTS);
   }
 
   function saveSettings(obj) {
-    localStorage.setItem(LET_STORAGE_KEY, JSON.stringify(obj));
+    storeSet(LET_STORAGE_KEY, JSON.stringify(obj));
   }
 
   function escapeHtml(value) {
@@ -174,6 +230,62 @@
 
   var letSettings = loadSettings();
   var renderIgnoredList = function () {}; // updated once settings flyout is built
+
+  // Another tab saved settings — refresh our copy so a later save from this
+  // tab doesn't clobber it with stale data.
+  storeWatch(LET_STORAGE_KEY, function (raw) {
+    try {
+      var s = JSON.parse(raw);
+      if (s && typeof s === "object") letSettings = normalizeSettings(s);
+    } catch (e) {}
+  });
+
+  // Only one tab may send notifications (and run the category poller);
+  // otherwise every open tab re-pushes the same posts. The leader holds a
+  // heartbeat record; any tab may take over once it goes stale.
+  var LET_TAB_ID = Math.random().toString(36).slice(2);
+  var LET_LEADER_TTL_MS = 25000;
+  function amLeader() {
+    var rec = null;
+    try {
+      rec = JSON.parse(storeGet(LET_LEADER_KEY));
+    } catch (e) {}
+    var now = Date.now();
+    if (rec && rec.id !== LET_TAB_ID && now - rec.ts < LET_LEADER_TTL_MS) {
+      return false;
+    }
+    storeSet(LET_LEADER_KEY, JSON.stringify({ id: LET_TAB_ID, ts: now }));
+    return true;
+  }
+  if (!IS_IFRAME) {
+    amLeader();
+    setInterval(amLeader, 10000);
+  }
+
+  // Route Pushover through GM_xmlhttpRequest when available: it is exempt
+  // from the site's CSP (see @connect api.pushover.net).
+  function sendPushover(fields) {
+    if (!letSettings.pushoverUser || !letSettings.pushoverToken) return;
+    fields.token = letSettings.pushoverToken;
+    fields.user = letSettings.pushoverUser;
+    if (typeof GM_xmlhttpRequest === "function") {
+      GM_xmlhttpRequest({
+        method: "POST",
+        url: "https://api.pushover.net/1/messages.json",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        data: new URLSearchParams(fields).toString(),
+      });
+    } else {
+      var fd = new FormData();
+      Object.keys(fields).forEach(function (k) {
+        fd.append(k, fields[k]);
+      });
+      fetch("https://api.pushover.net/1/messages.json", {
+        method: "POST",
+        body: fd,
+      }).catch(function () {});
+    }
+  }
 
   // Dynamic style element for user-configurable font sizes
   var dynStyle = document.createElement("style");
@@ -319,12 +431,12 @@
       try {
         var linkUrl = new URL(href, location.origin);
         if (linkUrl.origin !== location.origin) {
-          window.open(href, "_blank");
+          window.open(href, "_blank", "noopener,noreferrer");
         } else {
           loadInReadingPane(linkUrl.href);
         }
       } catch (ex) {
-        window.open(href, "_blank");
+        window.open(href, "_blank", "noopener,noreferrer");
       }
     });
     pane.addEventListener("submit", function (e) {
@@ -2364,9 +2476,13 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
               if (isOpen) {
                 flyout.innerHTML =
                   '<div class="let-flyout-loading">Loading&hellip;</div>';
+                // gdn is a page global; with @grant active the script runs
+                // sandboxed, so reach it through unsafeWindow.
+                var page =
+                  typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
                 var tk =
-                  typeof gdn !== "undefined" && gdn.definition
-                    ? gdn.definition("TransientKey")
+                  page.gdn && page.gdn.definition
+                    ? page.gdn.definition("TransientKey")
                     : "";
                 var popinUrl =
                   config.popin +
@@ -2492,8 +2608,9 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
         var lastFetchTime = null;
         var latestPosts = [];
         var lastSeenByUser = (function () {
+          storeMigrate(LET_LAST_SEEN_KEY);
           try {
-            var v = localStorage.getItem("let-user-monitor-last-seen");
+            var v = storeGet(LET_LAST_SEEN_KEY);
             if (v) {
               var parsed = JSON.parse(v);
               if (parsed && typeof parsed === "object") return parsed;
@@ -2503,6 +2620,12 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
             return {};
           }
         })();
+        storeWatch(LET_LAST_SEEN_KEY, function (raw) {
+          try {
+            var parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === "object") lastSeenByUser = parsed;
+          } catch (e) {}
+        });
 
         function getMonitoredUsers() {
           var seen = {};
@@ -2519,12 +2642,7 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
         }
 
         function saveLastSeen() {
-          try {
-            localStorage.setItem(
-              "let-user-monitor-last-seen",
-              JSON.stringify(lastSeenByUser),
-            );
-          } catch (e) {}
+          storeSet(LET_LAST_SEEN_KEY, JSON.stringify(lastSeenByUser));
         }
 
         function profilePath(kind, username) {
@@ -2562,34 +2680,19 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
           setTimeout(function () {
             if (toast.parentNode) toast.remove();
           }, 15000);
+        }
 
-          // Send Pushover notification if enabled and configured
-          if (
-            letSettings.pushEnabled &&
-            letSettings.pushoverUser &&
-            letSettings.pushoverToken
-          ) {
-            var fullUrl = post.href.startsWith("http")
-              ? post.href
-              : window.location.origin + post.href;
-            var formData = new FormData();
-            formData.append("token", letSettings.pushoverToken);
-            formData.append("user", letSettings.pushoverUser);
-            formData.append(
-              "title",
-              post.username + " — " + post.prefix + post.title,
-            );
-            formData.append(
-              "message",
-              post.prefix + post.title + "\n" + post.time,
-            );
-            formData.append("url", fullUrl);
-            formData.append("url_title", "View Post");
-            fetch("https://api.pushover.net/1/messages.json", {
-              method: "POST",
-              body: formData,
-            }).catch(function () {});
-          }
+        function sendUserPush(post) {
+          if (!letSettings.pushEnabled) return;
+          var fullUrl = post.href.startsWith("http")
+            ? post.href
+            : window.location.origin + post.href;
+          sendPushover({
+            title: post.username + " — " + post.prefix + post.title,
+            message: post.prefix + post.title + "\n" + post.time,
+            url: fullUrl,
+            url_title: "View Post",
+          });
         }
 
         function getInterval() {
@@ -2699,7 +2802,7 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
             '<span class="let-um-unit">Monitor (s):</span>' +
             '<input type="text" class="let-um-interval" value="' +
             refreshSec +
-            '" title="Refresh interval in seconds" />' +
+            '" title="Refresh interval in seconds (min 30)" />' +
             '<span class="let-um-divider"></span>' +
             '<span class="let-um-unit">Enabled:</span> ' +
             '<span class="let-um-switch' +
@@ -2727,7 +2830,7 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
           });
           input.addEventListener("change", function () {
             var val = parseInt(this.value, 10);
-            if (val && val >= 5) {
+            if (val && val >= 30) {
               refreshSec = val;
               letSettings.userMonitorInterval = val;
               saveSettings(letSettings);
@@ -2801,14 +2904,20 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
                 if (ampm === "PM" && h !== 12) h += 12;
                 if (ampm === "AM" && h === 12) h = 0;
                 var now = new Date();
-                datetime = new Date(
+                var candidate = new Date(
                   now.getFullYear(),
                   now.getMonth(),
                   now.getDate(),
                   h,
                   m,
                   0,
-                ).toISOString();
+                );
+                // A bare clock time means "today" — unless that lands in the
+                // future (we're just past midnight), then it was yesterday.
+                if (candidate.getTime() > now.getTime() + 60000) {
+                  candidate.setDate(candidate.getDate() - 1);
+                }
+                datetime = candidate.toISOString();
               } else {
                 // Parse "Month Day" or "Month Day, Year" format
                 var months = {
@@ -2925,16 +3034,25 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
                 return (b.ts || 0) - (a.ts || 0);
               });
 
-            var newPosts = [];
-            latestPosts.forEach(function (post) {
-              if (!post.ts) return;
-              var key = post.username.toLowerCase();
-              var prev = Number(lastSeenByUser[key]) || null;
-              if (prev !== null && post.ts > prev) newPosts.push(post);
-              if (prev === null || post.ts > prev) lastSeenByUser[key] = post.ts;
-            });
-            if (newPosts.length) showNewPostToast(newPosts[0]);
-            saveLastSeen();
+            // Only the leader tab advances last-seen and notifies. If a
+            // follower did it, the shared last-seen would move forward and
+            // the leader would never send the notification at all.
+            if (amLeader()) {
+              var newPosts = [];
+              latestPosts.forEach(function (post) {
+                if (!post.ts) return;
+                var key = post.username.toLowerCase();
+                var prev = Number(lastSeenByUser[key]) || null;
+                if (prev !== null && post.ts > prev) newPosts.push(post);
+                if (prev === null || post.ts > prev)
+                  lastSeenByUser[key] = post.ts;
+              });
+              if (newPosts.length) {
+                showNewPostToast(newPosts[0]);
+                newPosts.forEach(sendUserPush);
+              }
+              saveLastSeen();
+            }
             buildBanner(latestPosts);
           }
 
@@ -3257,13 +3375,15 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
           flyout
             .querySelector(".let-test-toast")
             .addEventListener("click", function () {
-              showNewPostToast({
+              var testPost = {
                 username: getMonitoredUsers()[0] || "example_user",
                 prefix: "RE: ",
                 title: "Test Post - This is a sample user monitor notification!",
                 href: "#",
                 time: "just now",
-              });
+              };
+              showNewPostToast(testPost);
+              sendUserPush(testPost);
             });
 
           var rangeTitle = flyout.querySelector(".let-range-title");
@@ -3516,6 +3636,8 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
               refreshSec = LET_DEFAULTS.userMonitorInterval;
               clearInterval(intervalId);
               intervalId = null;
+              lastSeenByUser = {};
+              storeRemove(LET_LAST_SEEN_KEY);
               renderMonitoredList();
               fetchLatest();
               letSettings.ignoredUsers = [];
@@ -3583,22 +3705,16 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
         }
 
         function sendPush(cat, post) {
-          if (!letSettings.pushoverUser || !letSettings.pushoverToken) return;
           var href = post.href || "";
           var fullUrl = href.startsWith("http")
             ? href
             : window.location.origin + href;
-          var fd = new FormData();
-          fd.append("token", letSettings.pushoverToken);
-          fd.append("user", letSettings.pushoverUser);
-          fd.append("title", "New in " + cat.label);
-          fd.append("message", post.title);
-          fd.append("url", fullUrl);
-          fd.append("url_title", "View Post");
-          fetch("https://api.pushover.net/1/messages.json", {
-            method: "POST",
-            body: fd,
-          }).catch(function () {});
+          sendPushover({
+            title: "New in " + cat.label,
+            message: post.title,
+            url: fullUrl,
+            url_title: "View Post",
+          });
         }
 
         function checkCategory(cat) {
@@ -3655,6 +3771,9 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
         }
 
         function tick() {
+          // The category poller has no per-tab UI, so followers skip the
+          // fetch entirely — one tab polling is enough.
+          if (!amLeader()) return;
           LET_CATEGORIES.forEach(function (cat) {
             if (isEnabled(cat)) checkCategory(cat);
           });
@@ -4004,10 +4123,40 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
         saveSettings(letSettings);
       }
 
-      function escapeIgnoredText() {
-        return letSettings.ignoredText
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;");
+      // Hide/restore quote bodies by moving the original nodes into a hidden
+      // wrapper instead of rewriting innerHTML, so handlers the site attached
+      // inside the quote (spoilers, embeds) survive an ignore round-trip.
+      function setQuoteIgnored(quoteText, authorLink, ignored) {
+        var hidden = quoteText.querySelector(":scope > .let-quote-original");
+        var placeholder = quoteText.querySelector(
+          ":scope > .let-quote-placeholder",
+        );
+        if (ignored) {
+          if (hidden) return;
+          hidden = document.createElement("div");
+          hidden.className = "let-quote-original";
+          hidden.style.display = "none";
+          while (quoteText.firstChild) hidden.appendChild(quoteText.firstChild);
+          quoteText.appendChild(hidden);
+          placeholder = document.createElement("div");
+          placeholder.className = "let-quote-placeholder";
+          var attribution = document.createElement("p");
+          attribution.appendChild(authorLink.cloneNode(true));
+          attribution.appendChild(document.createTextNode(":"));
+          var body = document.createElement("p");
+          body.textContent = letSettings.ignoredText;
+          placeholder.appendChild(attribution);
+          placeholder.appendChild(body);
+          quoteText.appendChild(placeholder);
+        } else {
+          if (placeholder) placeholder.remove();
+          if (hidden) {
+            while (hidden.firstChild) {
+              quoteText.insertBefore(hidden.firstChild, hidden);
+            }
+            hidden.remove();
+          }
+        }
       }
 
       function applyQuoteIgnores(msg) {
@@ -4019,32 +4168,34 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
           if (!authorLink) return;
           var m = authorLink.textContent.trim().match(/^@(.+?)\s+said/i);
           if (!m) return;
-          if (!isIgnored(m[1])) return;
-          var attribution = document.createElement("p");
-          attribution.appendChild(authorLink.cloneNode(true));
-          attribution.appendChild(document.createTextNode(":"));
-          var body = document.createElement("p");
-          body.textContent = letSettings.ignoredText;
-          quoteText.innerHTML = "";
-          quoteText.appendChild(attribution);
-          quoteText.appendChild(body);
+          setQuoteIgnored(quoteText, authorLink, isIgnored(m[1]));
         });
       }
 
+      // Same idea for whole comments: the real .Message is hidden, and a
+      // sibling placeholder (also class Message, so it picks up the
+      // .let-ignored-post styling) carries the ignored text.
       function applyIgnore(comment, username) {
         var msg = comment.querySelector(".Message");
         if (!msg) return;
-        if (!msg.dataset.letOriginal) {
-          msg.dataset.letOriginal = msg.innerHTML;
-        } else {
-          msg.innerHTML = msg.dataset.letOriginal;
-        }
-        comment.classList.remove("let-ignored-post");
+        var placeholder = comment.querySelector(".let-ignored-msg");
         if (isIgnored(username)) {
-          msg.innerHTML = "<p>" + escapeIgnoredText() + "</p>";
+          if (!placeholder) {
+            placeholder = document.createElement("div");
+            placeholder.className = "Message let-ignored-msg";
+            msg.parentNode.insertBefore(placeholder, msg.nextSibling);
+          }
+          placeholder.textContent = "";
+          var p = document.createElement("p");
+          p.textContent = letSettings.ignoredText;
+          placeholder.appendChild(p);
+          msg.style.display = "none";
           comment.classList.add("let-ignored-post");
           return;
         }
+        if (placeholder) placeholder.remove();
+        msg.style.display = "";
+        comment.classList.remove("let-ignored-post");
         applyQuoteIgnores(msg);
       }
 
@@ -4216,7 +4367,8 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
     left.className = "let-foot-left";
     left.style.cssText =
       "flex:1!important;text-align:left!important;font-size:11px!important;";
-    left.textContent = "2008-2025 \u00A9 LowEndBox & LowEndTalk.";
+    left.textContent =
+      "2008-" + new Date().getFullYear() + " \u00A9 LowEndBox & LowEndTalk.";
     var center = document.createElement("div");
     center.className = "let-foot-center";
     center.style.cssText =
