@@ -4,7 +4,7 @@ A userscript that reskins [LowEndTalk](https://lowendtalk.com): a dark graphite 
 
 ## Installation
 
-1. Install a userscript manager — [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+1. Install a userscript manager — [Violentmonkey](https://violentmonkey.github.io/) or [Tampermonkey](https://www.tampermonkey.net/).
 2. Install the script from the raw file:
 
    **[Install lowendtalk-modern.user.js](https://raw.githubusercontent.com/AlteredParadox/let_userscript/main/lowendtalk-modern.user.js)**
