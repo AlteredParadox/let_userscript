@@ -24,6 +24,7 @@ Updates are picked up automatically by your userscript manager (`@downloadURL` p
 ### Reading & navigation
 - **Reading pane** — split view on listing pages: click a thread title and it opens in the right half, no page navigation. Links and forms inside the pane stay in the pane.
 - **Post counter bar** — on discussion pages, shows posts on the current page and how many remain until the next page starts.
+- **Collapse long quotes** — optional: quotes longer than a set number of lines (default 3) and, if you like, any quote containing an image are clamped with a "Show full quote" button. Off by default.
 - **Sorting** — re-sort any discussion list by last post, views, or comments, ascending or descending.
 - **Auto-refresh** — reload just the thread content on an interval, preserving the header, sidebar, and your scroll position.
 - **`/` to search** — jumps focus to the search box, like every modern forum.

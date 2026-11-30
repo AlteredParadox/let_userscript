@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LowEndTalk Compact — Modern (Graphite)
 // @namespace    https://lowendtalk.com/
-// @version      4.1
+// @version      4.2
 // @description  Graphite-themed compact LowEndTalk: dark/light + accent picker, dense discussion rows, comment cards — with user monitoring, Pushover alerts, category watching and per-user ignore
 // @match        *://lowendtalk.com/*
 // @grant        GM_getValue
@@ -89,6 +89,9 @@
     catNotifIntervalSec: 300,
     catNotifLastSeen: {},
     postCounter: true,
+    collapseQuotes: false,
+    collapseQuoteLines: 3,
+    collapseQuoteImages: true,
     theme: "dark",
     accent: LETM_ACCENTS[0],
     sidebarMode: "drawer", // column | drawer | hidden
@@ -189,6 +192,16 @@
           ? s.catNotifLastSeen
           : {},
       postCounter: s.postCounter !== false,
+      collapseQuotes: s.collapseQuotes === true,
+      collapseQuoteLines: Math.min(
+        50,
+        Math.max(
+          1,
+          Math.round(Number(s.collapseQuoteLines)) ||
+            LET_DEFAULTS.collapseQuoteLines,
+        ),
+      ),
+      collapseQuoteImages: s.collapseQuoteImages !== false,
       theme: s.theme === "light" ? "light" : "dark",
       accent:
         typeof s.accent === "string" && /^#[0-9a-f]{6}$/i.test(s.accent)
@@ -521,6 +534,89 @@
       if (op) opCount = 1;
     }
     return comments.length + opCount;
+  }
+
+  // --- Collapse long quotes ----------------------------------------------
+  // A top-level quote is clamped to its attribution line plus
+  // collapseQuoteLines lines when it runs longer than that or (optionally)
+  // carries media.
+  // The clamp is pure CSS (max-height on the blockquote) with a sibling
+  // toggle button, so the quote's own DOM — and the ignore feature's
+  // placeholder swapping inside it — is left alone. Safe to call repeatedly:
+  // every pass resets and re-measures, keeping quotes the reader expanded.
+  function setQuoteCollapsed(q, btn, collapsed) {
+    q.classList.toggle("let-q-collapsed", collapsed);
+    btn.textContent = collapsed ? "Show full quote ▾" : "Collapse quote ▴";
+    btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    if (collapsed) q.removeAttribute("data-let-q-expanded");
+    else q.setAttribute("data-let-q-expanded", "1");
+  }
+  function applyQuoteCollapse() {
+    var quotes = document.querySelectorAll(".Message blockquote");
+    quotes.forEach(function (q) {
+      if (q.parentElement.closest("blockquote")) return; // nested: outer rules
+      var btn = q.nextElementSibling;
+      if (btn && !btn.classList.contains("let-q-toggle")) btn = null;
+      q.classList.remove("let-q-collapsed", "let-q-has-toggle");
+      q.style.removeProperty("--let-q-max");
+
+      // Hidden (ignored post) quotes can't be measured; the pass that runs
+      // when they are un-hidden picks them up.
+      var eligible = letSettings.collapseQuotes && q.offsetParent !== null;
+      var limit = 0;
+      if (eligible) {
+        var cs = getComputedStyle(q);
+        var lh = parseFloat(cs.lineHeight) || 20;
+        var top = q.getBoundingClientRect().top;
+        var qt = q.querySelector(":scope > .QuoteText") || q;
+        var first = qt.firstElementChild;
+        var start = first;
+        // "@user said:" sits on its own line and doesn't count as content.
+        if (
+          first &&
+          first.tagName === "P" &&
+          /^@\S.*\ssaid:?$/i.test(first.textContent.trim()) &&
+          first.nextElementSibling
+        ) {
+          start = first.nextElementSibling;
+        }
+        var startY = start
+          ? start.getBoundingClientRect().top - top
+          : parseFloat(cs.paddingTop) || 0;
+        limit = Math.ceil(startY + letSettings.collapseQuoteLines * lh);
+        var hasMedia =
+          letSettings.collapseQuoteImages &&
+          !!q.querySelector("img:not(.emoji), video, iframe, .Video, .Embed");
+        // One line of slack: the toggle row is itself about a line tall, so
+        // clamping a quote that overflows by less would save nothing.
+        var tooLong =
+          q.scrollHeight > limit + (parseFloat(cs.paddingBottom) || 0) + lh;
+        eligible = hasMedia || tooLong;
+      }
+
+      if (!eligible) {
+        if (btn) btn.remove();
+        return;
+      }
+      if (!btn) {
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "let-q-toggle";
+        btn.addEventListener("click", function () {
+          var collapse = !q.classList.contains("let-q-collapsed");
+          setQuoteCollapsed(q, btn, collapse);
+          // Re-collapsing a tall quote from its bottom would otherwise
+          // leave the reader stranded further down the page.
+          if (collapse && q.getBoundingClientRect().top < 0) {
+            q.scrollIntoView({ block: "center" });
+          }
+        });
+        q.parentNode.insertBefore(btn, q.nextSibling);
+      }
+      q.style.setProperty("--let-q-max", limit + "px");
+      q.classList.add("let-q-has-toggle");
+      setQuoteCollapsed(q, btn, !q.hasAttribute("data-let-q-expanded"));
+    });
   }
 
   function updatePostCounter() {
@@ -1927,6 +2023,19 @@ input:focus, textarea:focus, select:focus { border-color: var(--ac) !important; 
     box-sizing: border-box !important;
 }
 .let-settings-flyout select.let-inp { cursor: pointer !important; }
+/* sub-options that hang off the toggle above them */
+.let-settings-flyout label.let-sub {
+    padding-left: 10px !important;
+    border-left: 1px solid var(--line) !important;
+}
+.let-settings-flyout label.let-sub .let-inp {
+    width: 52px !important;
+    flex: none !important;
+    margin-bottom: 0 !important;
+    padding: 2px 6px !important;
+}
+.let-settings-flyout label.let-sub-off { opacity: .4 !important; }
+.let-settings-flyout label.let-sub-off input { cursor: not-allowed !important; }
 .let-settings-flyout .let-addrow {
     display: flex !important;
     gap: 5px !important;
@@ -1992,6 +2101,48 @@ input:focus, textarea:focus, select:focus { border-color: var(--ac) !important; 
     padding: 0 3px;
 }
 .let-ignored-list .let-unignore-btn:hover, .let-monitored-list .let-unmonitor-btn:hover { color: #e06c75; }
+
+/* collapse long quotes */
+.Message blockquote.let-q-has-toggle {
+    margin-bottom: 0 !important;
+    border-bottom-right-radius: 0 !important;
+}
+.Message blockquote.let-q-collapsed {
+    box-sizing: border-box !important;
+    max-height: var(--let-q-max, 90px) !important;
+    overflow: hidden !important;
+    position: relative !important;
+    padding-bottom: 0 !important;
+}
+.Message blockquote.let-q-collapsed::after {
+    content: "" !important;
+    position: absolute !important;
+    left: 0 !important; right: 0 !important; bottom: 0 !important;
+    height: 18px !important;
+    background: linear-gradient(transparent, var(--bg3)) !important;
+    pointer-events: none !important;
+}
+.let-q-toggle {
+    display: block !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+    margin: 0 0 8px !important;
+    padding: 3px 11px 5px !important;
+    background: var(--bg3) !important;
+    border: none !important;
+    border-left: 2px solid var(--ac) !important;
+    border-radius: 0 0 6px 0 !important;
+    box-shadow: none !important;
+    color: var(--ac) !important;
+    font-family: inherit !important;
+    font-size: 11px !important;
+    font-weight: 500 !important;
+    line-height: 1.4 !important;
+    text-align: left !important;
+    cursor: pointer !important;
+}
+.let-q-toggle:hover { filter: brightness(1.15) !important; text-decoration: underline !important; }
+html.letm-compact .let-q-toggle { margin-bottom: 5px !important; padding: 2px 9px 4px !important; }
 
 /* ignore link in the comment meta bar */
 .let-ignore-wrap { display: inline !important; }
@@ -3273,6 +3424,21 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
             (letSettings.postCounter ? " checked" : "") +
             " />" +
             "</label>" +
+            "<label>Collapse Long Quotes " +
+            '<input type="checkbox" class="let-chk-collapsequotes"' +
+            (letSettings.collapseQuotes ? " checked" : "") +
+            " />" +
+            "</label>" +
+            '<label class="let-sub">Lines Before Collapse ' +
+            '<input type="number" min="1" max="50" step="1" class="let-inp let-cq-lines" value="' +
+            letSettings.collapseQuoteLines +
+            '" />' +
+            "</label>" +
+            '<label class="let-sub">Collapse Quotes With Images ' +
+            '<input type="checkbox" class="let-chk-cq-images"' +
+            (letSettings.collapseQuoteImages ? " checked" : "") +
+            " />" +
+            "</label>" +
             "<hr />" +
             '<span class="let-sec">Pushover</span>' +
             '<input type="text" class="let-inp let-push-user" value="' +
@@ -3591,6 +3757,43 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
             updatePostCounter();
           });
 
+          var chkCollapseQuotes = flyout.querySelector(
+            ".let-chk-collapsequotes",
+          );
+          var cqLines = flyout.querySelector(".let-cq-lines");
+          var chkCqImages = flyout.querySelector(".let-chk-cq-images");
+          // The two sub-options only mean something while the feature is on.
+          function syncCollapseQuoteSubs() {
+            [cqLines, chkCqImages].forEach(function (el) {
+              el.disabled = !letSettings.collapseQuotes;
+              el.closest("label").classList.toggle(
+                "let-sub-off",
+                !letSettings.collapseQuotes,
+              );
+            });
+          }
+          syncCollapseQuoteSubs();
+          chkCollapseQuotes.addEventListener("change", function () {
+            letSettings.collapseQuotes = this.checked;
+            saveSettings(letSettings);
+            syncCollapseQuoteSubs();
+            applyQuoteCollapse();
+          });
+          cqLines.addEventListener("change", function () {
+            var v = Math.round(Number(this.value));
+            if (!(v >= 1)) v = LET_DEFAULTS.collapseQuoteLines;
+            v = Math.min(50, v);
+            this.value = v;
+            letSettings.collapseQuoteLines = v;
+            saveSettings(letSettings);
+            applyQuoteCollapse();
+          });
+          chkCqImages.addEventListener("change", function () {
+            letSettings.collapseQuoteImages = this.checked;
+            saveSettings(letSettings);
+            applyQuoteCollapse();
+          });
+
           flyout
             .querySelector(".let-settings-reset")
             .addEventListener("click", function () {
@@ -3616,6 +3819,15 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
               toggleReadingPane(false);
               letSettings.postCounter = LET_DEFAULTS.postCounter;
               chkPostCounter.checked = LET_DEFAULTS.postCounter;
+              letSettings.collapseQuotes = LET_DEFAULTS.collapseQuotes;
+              chkCollapseQuotes.checked = LET_DEFAULTS.collapseQuotes;
+              letSettings.collapseQuoteLines = LET_DEFAULTS.collapseQuoteLines;
+              cqLines.value = LET_DEFAULTS.collapseQuoteLines;
+              letSettings.collapseQuoteImages =
+                LET_DEFAULTS.collapseQuoteImages;
+              chkCqImages.checked = LET_DEFAULTS.collapseQuoteImages;
+              syncCollapseQuoteSubs();
+              applyQuoteCollapse();
               updatePostCounter();
               pushUserInput.value = "";
               pushTokenInput.value = "";
@@ -3832,6 +4044,7 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
           restructureDiscussionRows();
           restructureCommentHeaders();
           setupIgnoreUsersOnComments();
+          applyQuoteCollapse();
           setupSortUI();
           updatePostCounter();
           // Scroll to the most recent post — but only while auto-refresh is
@@ -4246,12 +4459,16 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
             }
           });
           renderIgnoredList();
+          applyQuoteCollapse();
         });
         ignWrap.appendChild(ignLink);
         if (commentInfo) commentInfo.appendChild(ignWrap);
       });
     }
     setupIgnoreUsersOnComments();
+    applyQuoteCollapse();
+    // Web fonts and late layout can change how many lines a quote wraps to.
+    window.addEventListener("load", applyQuoteCollapse);
 
     // Create reading pane if enabled
     if (!IS_IFRAME && letSettings.readingPane) createReadingPane();
