@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LowEndTalk Compact — Modern (Graphite)
 // @namespace    https://lowendtalk.com/
-// @version      4.2
+// @version      4.3
 // @description  Graphite-themed compact LowEndTalk: dark/light + accent picker, dense discussion rows, comment cards — with user monitoring, Pushover alerts, category watching and per-user ignore
 // @match        *://lowendtalk.com/*
 // @grant        GM_getValue
@@ -92,6 +92,8 @@
     collapseQuotes: false,
     collapseQuoteLines: 3,
     collapseQuoteImages: true,
+    shrinkQuoteImages: false,
+    quoteImageMaxHeight: 120,
     theme: "dark",
     accent: LETM_ACCENTS[0],
     sidebarMode: "drawer", // column | drawer | hidden
@@ -202,6 +204,15 @@
         ),
       ),
       collapseQuoteImages: s.collapseQuoteImages !== false,
+      shrinkQuoteImages: s.shrinkQuoteImages === true,
+      quoteImageMaxHeight: Math.min(
+        1000,
+        Math.max(
+          20,
+          Math.round(Number(s.quoteImageMaxHeight)) ||
+            LET_DEFAULTS.quoteImageMaxHeight,
+        ),
+      ),
       theme: s.theme === "light" ? "light" : "dark",
       accent:
         typeof s.accent === "string" && /^#[0-9a-f]{6}$/i.test(s.accent)
@@ -371,6 +382,14 @@
     }
     dynStyle.textContent = css;
     document.documentElement.classList.toggle("letm-compact", !!letSettings.compact);
+    document.documentElement.classList.toggle(
+      "letm-q-imgshrink",
+      !!letSettings.shrinkQuoteImages,
+    );
+    document.documentElement.style.setProperty(
+      "--let-q-img",
+      letSettings.quoteImageMaxHeight + "px",
+    );
     document.documentElement.classList.toggle(
       "letm-drawer",
       mode === "drawer" && !readingPaneOn,
@@ -570,19 +589,34 @@
         var top = q.getBoundingClientRect().top;
         var qt = q.querySelector(":scope > .QuoteText") || q;
         var first = qt.firstElementChild;
-        var start = first;
-        // "@user said:" sits on its own line and doesn't count as content.
-        if (
-          first &&
-          first.tagName === "P" &&
-          /^@\S.*\ssaid:?$/i.test(first.textContent.trim()) &&
-          first.nextElementSibling
-        ) {
-          start = first.nextElementSibling;
-        }
-        var startY = start
-          ? start.getBoundingClientRect().top - top
+        var startY = first
+          ? first.getBoundingClientRect().top - top
           : parseFloat(cs.paddingTop) || 0;
+        // The "@user said:" line doesn't count as content. It is usually
+        // the opening line of the first paragraph, with the quoted text (or
+        // an image) following in that same paragraph, so measure from the
+        // attribution link itself rather than from the paragraph's end.
+        var attr =
+          first && first.tagName === "P" ? first.firstElementChild : null;
+        if (
+          attr &&
+          attr.tagName === "A" &&
+          /^@\S+\s+said:?$/i.test(attr.textContent.trim())
+        ) {
+          if (
+            /^@\S+\s+said:?$/i.test(first.textContent.trim()) &&
+            !first.querySelector("img, video, iframe")
+          ) {
+            // Attribution has the paragraph to itself (an image sharing it
+            // adds no text, hence the explicit media check).
+            if (first.nextElementSibling) {
+              startY = first.nextElementSibling.getBoundingClientRect().top - top;
+            }
+          } else {
+            var ar = attr.getBoundingClientRect();
+            startY = ar.bottom - top + Math.max(0, (lh - ar.height) / 2);
+          }
+        }
         limit = Math.ceil(startY + letSettings.collapseQuoteLines * lh);
         var hasMedia =
           letSettings.collapseQuoteImages &&
@@ -618,6 +652,15 @@
       setQuoteCollapsed(q, btn, !q.hasAttribute("data-let-q-expanded"));
     });
   }
+
+  // Shrunk quoted images that aren't links toggle to full size on click.
+  document.addEventListener("click", function (e) {
+    if (!letSettings.shrinkQuoteImages) return;
+    var img = e.target;
+    if (!img || img.tagName !== "IMG" || img.classList.contains("emoji")) return;
+    if (!img.closest(".Message blockquote") || img.closest("a")) return;
+    img.classList.toggle("let-q-img-full");
+  });
 
   function updatePostCounter() {
     var existing = document.getElementById("let-post-counter");
@@ -2102,6 +2145,16 @@ input:focus, textarea:focus, select:focus { border-color: var(--ac) !important; 
 }
 .let-ignored-list .let-unignore-btn:hover, .let-monitored-list .let-unmonitor-btn:hover { color: #e06c75; }
 
+/* shrink quoted images (click one that isn't a link to see it full size) */
+html.letm-q-imgshrink .Message blockquote img:not(.emoji):not(.let-q-img-full) {
+    max-height: var(--let-q-img, 120px) !important;
+    width: auto !important;
+    max-width: 100% !important;
+    object-fit: contain !important;
+}
+html.letm-q-imgshrink .Message blockquote img:not(.emoji):not(a img) { cursor: zoom-in !important; }
+html.letm-q-imgshrink .Message blockquote img.let-q-img-full:not(a img) { cursor: zoom-out !important; }
+
 /* collapse long quotes */
 .Message blockquote.let-q-has-toggle {
     margin-bottom: 0 !important;
@@ -3439,6 +3492,16 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
             (letSettings.collapseQuoteImages ? " checked" : "") +
             " />" +
             "</label>" +
+            "<label>Shrink Quoted Images " +
+            '<input type="checkbox" class="let-chk-qimg"' +
+            (letSettings.shrinkQuoteImages ? " checked" : "") +
+            " />" +
+            "</label>" +
+            '<label class="let-sub">Max Image Height (px) ' +
+            '<input type="number" min="20" max="1000" step="10" class="let-inp let-qimg-max" value="' +
+            letSettings.quoteImageMaxHeight +
+            '" />' +
+            "</label>" +
             "<hr />" +
             '<span class="let-sec">Pushover</span>' +
             '<input type="text" class="let-inp let-push-user" value="' +
@@ -3794,6 +3857,35 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
             applyQuoteCollapse();
           });
 
+          var chkQImg = flyout.querySelector(".let-chk-qimg");
+          var qImgMax = flyout.querySelector(".let-qimg-max");
+          function syncQuoteImageSubs() {
+            qImgMax.disabled = !letSettings.shrinkQuoteImages;
+            qImgMax
+              .closest("label")
+              .classList.toggle("let-sub-off", !letSettings.shrinkQuoteImages);
+          }
+          syncQuoteImageSubs();
+          // Image size feeds the collapse measurement, so re-measure after.
+          function quoteImagesChanged() {
+            saveSettings(letSettings);
+            applyDynamicStyles();
+            applyQuoteCollapse();
+          }
+          chkQImg.addEventListener("change", function () {
+            letSettings.shrinkQuoteImages = this.checked;
+            syncQuoteImageSubs();
+            quoteImagesChanged();
+          });
+          qImgMax.addEventListener("change", function () {
+            var v = Math.round(Number(this.value));
+            if (!(v >= 20)) v = LET_DEFAULTS.quoteImageMaxHeight;
+            v = Math.min(1000, v);
+            this.value = v;
+            letSettings.quoteImageMaxHeight = v;
+            quoteImagesChanged();
+          });
+
           flyout
             .querySelector(".let-settings-reset")
             .addEventListener("click", function () {
@@ -3827,6 +3919,12 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
                 LET_DEFAULTS.collapseQuoteImages;
               chkCqImages.checked = LET_DEFAULTS.collapseQuoteImages;
               syncCollapseQuoteSubs();
+              letSettings.shrinkQuoteImages = LET_DEFAULTS.shrinkQuoteImages;
+              chkQImg.checked = LET_DEFAULTS.shrinkQuoteImages;
+              letSettings.quoteImageMaxHeight =
+                LET_DEFAULTS.quoteImageMaxHeight;
+              qImgMax.value = LET_DEFAULTS.quoteImageMaxHeight;
+              syncQuoteImageSubs();
               applyQuoteCollapse();
               updatePostCounter();
               pushUserInput.value = "";
