@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LowEndTalk Compact — Modern (Graphite)
 // @namespace    https://lowendtalk.com/
-// @version      4.5
+// @version      4.6
 // @description  Graphite-themed compact LowEndTalk: dark/light + accent picker, dense discussion rows, comment cards — with user monitoring, Pushover alerts, category watching and per-user ignore
 // @match        *://lowendtalk.com/*
 // @grant        GM_getValue
@@ -589,10 +589,32 @@
     if (collapsed) q.removeAttribute("data-let-q-expanded");
     else q.setAttribute("data-let-q-expanded", "1");
   }
+  // A quote's height isn't settled when the first pass runs: the site folds
+  // nested quotes from its own ready handler (after ours), images arrive
+  // later, and resizing the window re-wraps the text. Re-measure whenever a
+  // quote's content changes size. The observer watches the inner .QuoteText
+  // rather than the blockquote: once the blockquote is clamped its own box
+  // stops changing, while the content inside still grows and shrinks. That
+  // also means our clamp never triggers it, so it can't loop. ResizeObserver
+  // delivers before paint, so a quote that only looked long while its nested
+  // quotes were unfolded never shows a button.
+  var quoteResizeObserver =
+    typeof ResizeObserver === "function"
+      ? new ResizeObserver(function () {
+          applyQuoteCollapse();
+        })
+      : null;
+  var observedQuotes = new WeakSet();
   function applyQuoteCollapse() {
     var quotes = document.querySelectorAll(".Message blockquote");
     quotes.forEach(function (q) {
       if (q.parentElement.closest("blockquote")) return; // nested: outer rules
+      if (quoteResizeObserver && !observedQuotes.has(q)) {
+        observedQuotes.add(q);
+        quoteResizeObserver.observe(
+          q.querySelector(":scope > .QuoteText") || q,
+        );
+      }
       var btn = q.nextElementSibling;
       if (btn && !btn.classList.contains("let-q-toggle")) btn = null;
       q.classList.remove("let-q-collapsed", "let-q-has-toggle");
@@ -4662,8 +4684,10 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
     setupIgnoreUsersOnComments();
     capLoadedImages();
     applyQuoteCollapse();
-    // Web fonts and late layout can change how many lines a quote wraps to.
-    window.addEventListener("load", applyQuoteCollapse);
+    // Fallback for browsers without ResizeObserver: one late re-measure.
+    if (!quoteResizeObserver) {
+      window.addEventListener("load", applyQuoteCollapse);
+    }
 
     // Create reading pane if enabled
     if (!IS_IFRAME && letSettings.readingPane) createReadingPane();
