@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LowEndTalk Compact — Modern (Graphite)
 // @namespace    https://lowendtalk.com/
-// @version      4.4
+// @version      4.5
 // @description  Graphite-themed compact LowEndTalk: dark/light + accent picker, dense discussion rows, comment cards — with user monitoring, Pushover alerts, category watching and per-user ignore
 // @match        *://lowendtalk.com/*
 // @grant        GM_getValue
@@ -669,6 +669,37 @@
       q.style.setProperty("--let-q-max", limit + "px");
       q.classList.add("let-q-has-toggle");
       setQuoteCollapsed(q, btn, !q.hasAttribute("data-let-q-expanded"));
+    });
+  }
+
+  // --- Never upscale post images ------------------------------------------
+  // Posters often give images width="100%", sized for stock LET's narrow
+  // post column. In this full-width layout that blows a 1200px banner up to
+  // the whole window, so cap each image at its natural width. A cap (rather
+  // than forcing width:auto) leaves images the poster deliberately scaled
+  // *down* alone. Inline !important is needed to beat the stylesheet's own
+  // max-width: 100% !important.
+  function capImageUpscale(img) {
+    if (!img || img.tagName !== "IMG" || img.classList.contains("emoji")) return;
+    if (!img.naturalWidth || !img.closest(".Message")) return;
+    img.style.setProperty(
+      "max-width",
+      "min(100%, " + img.naturalWidth + "px)",
+      "important",
+    );
+  }
+  // load doesn't bubble, but it can be captured — this one listener, in
+  // place from document-start, also covers images swapped in by auto-refresh.
+  document.addEventListener(
+    "load",
+    function (e) {
+      capImageUpscale(e.target);
+    },
+    true,
+  );
+  function capLoadedImages() {
+    document.querySelectorAll(".Message img").forEach(function (img) {
+      if (img.complete) capImageUpscale(img);
     });
   }
 
@@ -4629,6 +4660,7 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
       });
     }
     setupIgnoreUsersOnComments();
+    capLoadedImages();
     applyQuoteCollapse();
     // Web fonts and late layout can change how many lines a quote wraps to.
     window.addEventListener("load", applyQuoteCollapse);
