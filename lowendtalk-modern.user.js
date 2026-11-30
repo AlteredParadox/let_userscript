@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LowEndTalk Compact — Modern (Graphite)
 // @namespace    https://lowendtalk.com/
-// @version      4.3
+// @version      4.4
 // @description  Graphite-themed compact LowEndTalk: dark/light + accent picker, dense discussion rows, comment cards — with user monitoring, Pushover alerts, category watching and per-user ignore
 // @match        *://lowendtalk.com/*
 // @grant        GM_getValue
@@ -92,6 +92,8 @@
     collapseQuotes: false,
     collapseQuoteLines: 3,
     collapseQuoteImages: true,
+    shrinkPostImages: false,
+    postImageMaxHeight: 400,
     shrinkQuoteImages: false,
     quoteImageMaxHeight: 120,
     theme: "dark",
@@ -204,6 +206,15 @@
         ),
       ),
       collapseQuoteImages: s.collapseQuoteImages !== false,
+      shrinkPostImages: s.shrinkPostImages === true,
+      postImageMaxHeight: Math.min(
+        2000,
+        Math.max(
+          20,
+          Math.round(Number(s.postImageMaxHeight)) ||
+            LET_DEFAULTS.postImageMaxHeight,
+        ),
+      ),
       shrinkQuoteImages: s.shrinkQuoteImages === true,
       quoteImageMaxHeight: Math.min(
         1000,
@@ -382,6 +393,14 @@
     }
     dynStyle.textContent = css;
     document.documentElement.classList.toggle("letm-compact", !!letSettings.compact);
+    document.documentElement.classList.toggle(
+      "letm-imgshrink",
+      !!letSettings.shrinkPostImages,
+    );
+    document.documentElement.style.setProperty(
+      "--let-img",
+      letSettings.postImageMaxHeight + "px",
+    );
     document.documentElement.classList.toggle(
       "letm-q-imgshrink",
       !!letSettings.shrinkQuoteImages,
@@ -653,13 +672,15 @@
     });
   }
 
-  // Shrunk quoted images that aren't links toggle to full size on click.
+  // Shrunk images that aren't links toggle to full size on click.
   document.addEventListener("click", function (e) {
-    if (!letSettings.shrinkQuoteImages) return;
+    if (!letSettings.shrinkQuoteImages && !letSettings.shrinkPostImages) return;
     var img = e.target;
     if (!img || img.tagName !== "IMG" || img.classList.contains("emoji")) return;
-    if (!img.closest(".Message blockquote") || img.closest("a")) return;
-    img.classList.toggle("let-q-img-full");
+    if (!img.closest(".Message") || img.closest("a")) return;
+    // Outside quotes only the post-wide cap applies.
+    if (!letSettings.shrinkPostImages && !img.closest("blockquote")) return;
+    img.classList.toggle("let-img-full");
   });
 
   function updatePostCounter() {
@@ -2145,15 +2166,26 @@ input:focus, textarea:focus, select:focus { border-color: var(--ac) !important; 
 }
 .let-ignored-list .let-unignore-btn:hover, .let-monitored-list .let-unmonitor-btn:hover { color: #e06c75; }
 
-/* shrink quoted images (click one that isn't a link to see it full size) */
-html.letm-q-imgshrink .Message blockquote img:not(.emoji):not(.let-q-img-full) {
+/* Shrink images (click one that isn't a link to see it full size).
+   Two independent caps: the post-wide one covers every image in a post,
+   quoted ones included; the quote one, when on, takes over inside quotes
+   (its selectors are the more specific, so it wins where both match). */
+html.letm-imgshrink .Message img:not(.emoji):not(.let-img-full) {
+    max-height: var(--let-img, 400px) !important;
+    width: auto !important;
+    max-width: 100% !important;
+    object-fit: contain !important;
+}
+html.letm-imgshrink .Message img:not(.emoji):not(a img) { cursor: zoom-in !important; }
+html.letm-imgshrink .Message img.let-img-full:not(a img) { cursor: zoom-out !important; }
+html.letm-q-imgshrink .Message blockquote img:not(.emoji):not(.let-img-full) {
     max-height: var(--let-q-img, 120px) !important;
     width: auto !important;
     max-width: 100% !important;
     object-fit: contain !important;
 }
 html.letm-q-imgshrink .Message blockquote img:not(.emoji):not(a img) { cursor: zoom-in !important; }
-html.letm-q-imgshrink .Message blockquote img.let-q-img-full:not(a img) { cursor: zoom-out !important; }
+html.letm-q-imgshrink .Message blockquote img.let-img-full:not(a img) { cursor: zoom-out !important; }
 
 /* collapse long quotes */
 .Message blockquote.let-q-has-toggle {
@@ -3492,6 +3524,16 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
             (letSettings.collapseQuoteImages ? " checked" : "") +
             " />" +
             "</label>" +
+            "<label>Shrink Post Images " +
+            '<input type="checkbox" class="let-chk-pimg"' +
+            (letSettings.shrinkPostImages ? " checked" : "") +
+            " />" +
+            "</label>" +
+            '<label class="let-sub">Max Image Height (px) ' +
+            '<input type="number" min="20" max="2000" step="10" class="let-inp let-pimg-max" value="' +
+            letSettings.postImageMaxHeight +
+            '" />' +
+            "</label>" +
             "<label>Shrink Quoted Images " +
             '<input type="checkbox" class="let-chk-qimg"' +
             (letSettings.shrinkQuoteImages ? " checked" : "") +
@@ -3859,11 +3901,17 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
 
           var chkQImg = flyout.querySelector(".let-chk-qimg");
           var qImgMax = flyout.querySelector(".let-qimg-max");
+          var chkPImg = flyout.querySelector(".let-chk-pimg");
+          var pImgMax = flyout.querySelector(".let-pimg-max");
           function syncQuoteImageSubs() {
             qImgMax.disabled = !letSettings.shrinkQuoteImages;
             qImgMax
               .closest("label")
               .classList.toggle("let-sub-off", !letSettings.shrinkQuoteImages);
+            pImgMax.disabled = !letSettings.shrinkPostImages;
+            pImgMax
+              .closest("label")
+              .classList.toggle("let-sub-off", !letSettings.shrinkPostImages);
           }
           syncQuoteImageSubs();
           // Image size feeds the collapse measurement, so re-measure after.
@@ -3872,6 +3920,19 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
             applyDynamicStyles();
             applyQuoteCollapse();
           }
+          chkPImg.addEventListener("change", function () {
+            letSettings.shrinkPostImages = this.checked;
+            syncQuoteImageSubs();
+            quoteImagesChanged();
+          });
+          pImgMax.addEventListener("change", function () {
+            var v = Math.round(Number(this.value));
+            if (!(v >= 20)) v = LET_DEFAULTS.postImageMaxHeight;
+            v = Math.min(2000, v);
+            this.value = v;
+            letSettings.postImageMaxHeight = v;
+            quoteImagesChanged();
+          });
           chkQImg.addEventListener("change", function () {
             letSettings.shrinkQuoteImages = this.checked;
             syncQuoteImageSubs();
@@ -3924,6 +3985,10 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
               letSettings.quoteImageMaxHeight =
                 LET_DEFAULTS.quoteImageMaxHeight;
               qImgMax.value = LET_DEFAULTS.quoteImageMaxHeight;
+              letSettings.shrinkPostImages = LET_DEFAULTS.shrinkPostImages;
+              chkPImg.checked = LET_DEFAULTS.shrinkPostImages;
+              letSettings.postImageMaxHeight = LET_DEFAULTS.postImageMaxHeight;
+              pImgMax.value = LET_DEFAULTS.postImageMaxHeight;
               syncQuoteImageSubs();
               applyQuoteCollapse();
               updatePostCounter();
