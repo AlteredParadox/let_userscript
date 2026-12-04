@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LowEndTalk Compact — Modern (Graphite)
 // @namespace    https://lowendtalk.com/
-// @version      4.6
+// @version      4.7
 // @description  Graphite-themed compact LowEndTalk: dark/light + accent picker, dense discussion rows, comment cards — with user monitoring, Pushover alerts, category watching and per-user ignore
 // @match        *://lowendtalk.com/*
 // @grant        GM_getValue
@@ -338,7 +338,7 @@
   applyTheme();
 
   function sidebarMode() {
-    var isProfilePage = /\/profile\//i.test(window.location.pathname);
+    var isProfilePage = /\/profile(\/|$)/i.test(window.location.pathname);
     // The profile sidebar carries the user card, so never fold it away there.
     if (isProfilePage) return "column";
     return letSettings.sidebarMode;
@@ -358,7 +358,7 @@
       (metaSize - 0.5) +
       "px !important; }";
 
-    var isProfilePage = /\/profile\//i.test(window.location.pathname);
+    var isProfilePage = /\/profile(\/|$)/i.test(window.location.pathname);
     var isDiscussionPage = /\/discussion\/\d+/i.test(window.location.pathname);
     var isListingPage = !isProfilePage && !isDiscussionPage;
     var mode = sidebarMode();
@@ -1026,10 +1026,21 @@ a:hover { color: var(--ac) !important; text-decoration: underline !important; }
     outline: none !important;
 }
 #Head .SiteSearch .Button {
+    /* the site now overlays this button on the input as a fixed-size icon;
+       put it back in the row as a normal button */
+    position: static !important;
+    width: auto !important;
+    height: auto !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
+    line-height: 1.4 !important;
+    text-indent: 0 !important;
     font-size: 11px !important;
     padding: 4px 9px !important;
     filter: none !important;
 }
+#Head .SiteSearch div { align-items: stretch !important; }
 
 /* MeBox icons in the header bar */
 #let-head-mebox {
@@ -1224,7 +1235,9 @@ div.Headings, div.Tabs, .DiscussionsTabs, .DiscussionTabs,
     gap: 4px !important;
     min-height: 0 !important;
 }
-.Tabs ul, .Tabs .TabList {
+/* :not(.Flyout) — the "View: All / Following" select box lives in the tab
+   bar and its menu is a <ul>; forcing that to flex pinned it open. */
+.Tabs ul:not(.Flyout), .Tabs .TabList {
     display: flex !important; align-items: center !important;
     gap: 2px !important; margin: 0 !important; padding: 0 !important;
     list-style: none !important;
@@ -1548,6 +1561,22 @@ ul.DataList.CategoryList > li.Item {
     color: var(--tx) !important;
     text-decoration: none !important;
 }
+ul.DataList.CategoryList { border: none !important; }
+/* sub-categories: the site marks them with a bar at a fixed offset, which
+   landed on top of the text at this list's tighter padding */
+ul.DataList.CategoryList > li.Item.Depth2,
+ul.DataList.CategoryList > li.Item.Depth3 { padding-left: 30px !important; }
+#content .CategoryList > .Item.Depth2::before,
+#content .CategoryList > .Item.Depth3::before {
+    left: 15px !important;
+    top: 9px !important;
+    bottom: 9px !important;
+    width: 2px !important;
+    background: var(--line2) !important;
+}
+.BoxFilter-Heading { color: var(--tx3) !important; }
+.ItemContent.Category .CategoryDescription,
+.CategoryList .Item .CategoryDescription,
 .ItemContent.Category .Description {
     font-size: 12px !important;
     color: var(--tx2) !important;
@@ -1609,6 +1638,8 @@ li.ItemComment > .Comment { background: transparent !important; }
     flex-wrap: nowrap !important;
 }
 .letm-hdr > a.PhotoWrap {
+    /* the site absolutely positions header avatars; keep ours in the flex row */
+    position: static !important;
     flex: none !important;
     width: 30px !important;
     height: 30px !important;
@@ -1684,6 +1715,26 @@ li.ItemComment > .Comment { background: transparent !important; }
     background: none !important;
 }
 .CommentMeta .MItem a:hover { color: var(--tx) !important; }
+/* reply box: the site floats your own avatar over the editor toolbar */
+.CommentForm .Form-HeaderWrap { display: none !important; }
+/* first post: same quiet meta row as the comments, category as a small tag */
+.letm-hdr .DiscussionMeta .MItem, .letm-hdr .DiscussionMeta .MItem a,
+.letm-hdr .DiscussionMeta .DateUpdated {
+    font-size: 11px !important;
+    color: var(--tx3) !important;
+    background: none !important;
+}
+.letm-hdr .DiscussionMeta .MItem a:hover { color: var(--tx) !important; }
+.letm-hdr .DiscussionMeta .MItem.Category a {
+    display: inline-block !important;
+    padding: 0 7px !important;
+    border: 1px solid var(--line2) !important;
+    border-radius: 999px !important;
+    background: var(--bg3) !important;
+    color: var(--tx2) !important;
+    font-size: 10.5px !important;
+    line-height: 1.6 !important;
+}
 
 .Item-BodyWrap, .Item-Body { background: transparent !important; padding: 0 !important; margin: 0 !important; }
 .Message, .Comment .Message, .Discussion .Message {
@@ -1813,6 +1864,17 @@ input:focus, textarea:focus, select:focus { border-color: var(--ac) !important; 
 }
 .Button.Primary:hover, .BigButton:hover { filter: brightness(1.08); }
 
+/* The site's own header shortcuts (incl. its dark-mode toggle) duplicate
+   what this script puts in the top bar, and overlap the user menu. */
+#Head .SiteShortcuts, #Head .SiteMember { display: none !important; }
+
+/* stock light rules the site draws around the thread title, signatures
+   and sidebar filter */
+.MessageList.Discussion, .Signature, .UserSignature,
+.BoxFilter, .BoxFilter li, .FilterMenu li {
+    border-color: var(--line) !important;
+}
+
 /* flyouts / dropdown menus */
 .Flyout, .MenuItems {
     background: var(--bg2) !important;
@@ -1823,6 +1885,66 @@ input:focus, textarea:focus, select:focus { border-color: var(--ac) !important; 
 }
 .Flyout a, .MenuItems a { color: var(--tx2) !important; }
 .Flyout a:hover, .MenuItems a:hover { background: var(--bg3) !important; color: var(--tx) !important; }
+
+/* profile page: the overview / about / stats widgets and warnings box.
+   The widgets carry generated class names, so match on their stable part. */
+.Profile .About, .Profile .Warnings {
+    background: var(--bg2) !important;
+    border: 1px solid var(--line) !important;
+    border-radius: 8px !important;
+    color: var(--tx) !important;
+    overflow: hidden !important;
+}
+.Profile .About *, .Profile .Warnings * { border-color: var(--line) !important; }
+.Profile .About [class*="dataListStyles-key"] {
+    background: var(--bg3) !important;
+    color: var(--tx3) !important;
+}
+.Profile .About [class*="dataListStyles-key"] *,
+.Profile .About [class*="Stat-styles-statLabel"] { color: var(--tx3) !important; }
+.Profile .About [class*="dataListStyles-value"],
+.Profile .About [class*="dataListStyles-value"] *,
+.Profile .About [class*="Stat-styles-statData"],
+.Profile .About [class*="Stat-styles-statData"] * { color: var(--tx) !important; }
+.Profile .About [class*="dataListStyles-value"] a { color: var(--ac) !important; }
+.Profile .About [class*="Stat-styles-container"] { background: var(--bg2) !important; }
+.Profile .About [class*="TokenItem-styles-root"] {
+    background: var(--bg3) !important;
+    border: 1px solid var(--line2) !important;
+}
+.Profile .About [class*="TokenItem-styles-textContent"] { color: var(--tx2) !important; }
+ul.DataList.Activities, .DataList-Search { border-color: var(--line) !important; }
+.Profile .User > #Status { padding: 0 8px 8px !important; }
+.Profile .Warnings h2, .Profile .Warnings .H { color: var(--tx) !important; }
+.Profile .Warnings .NoWarning { color: var(--tx2) !important; }
+.ProfileOptions .NavButton {
+    background: var(--bg3) !important;
+    border: 1px solid var(--line2) !important;
+    color: var(--tx2) !important;
+    box-shadow: none !important;
+}
+
+/* "View: All / Following" select box in the tab bar */
+.selectBox .selectBox-label {
+    font-size: 11.5px !important;
+    color: var(--tx3) !important;
+}
+.selectBox .selectBox-toggle { color: var(--tx2) !important; }
+.selectBox .selectBox-content { padding: 4px !important; min-width: 110px !important; }
+.selectBox .selectBox-content::before,
+.selectBox .selectBox-content::after { display: none !important; }
+.selectBox .selectBox-content li.selectBox-item a.selectBox-link {
+    display: block !important;
+    color: var(--tx2) !important;
+    white-space: nowrap !important;
+    /* room for the site's absolutely positioned "selected" checkmark */
+    padding: 4px 10px 4px 28px !important;
+}
+.selectBox .selectBox-content li.selectBox-item a.selectBox-link:hover,
+.selectBox .selectBox-content li.selectBox-item.isActive a.selectBox-link {
+    color: var(--tx) !important;
+    background: var(--bg3) !important;
+}
 
 /* ============================ monitor banner ============================ */
 #let-user-monitor-banner {
@@ -3154,8 +3276,13 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
         }
 
         function parseComment(doc, username) {
+          // /profile/comments/<X>. The list was ul.SearchResults until the
+          // site's Dec 2026 redesign renamed it to ul.Comments; the items
+          // inside kept their shape, so accept either.
           var items = Array.prototype.slice.call(
-            doc.querySelectorAll("ul.DataList.SearchResults li.Item"),
+            doc.querySelectorAll(
+              "ul.DataList.SearchResults li.Item, ul.DataList.Comments li.Item",
+            ),
           );
           if (!items.length) return null;
           var item = null;
