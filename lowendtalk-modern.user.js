@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LowEndTalk Compact — Modern (Graphite)
 // @namespace    https://lowendtalk.com/
-// @version      4.7
+// @version      4.8
 // @description  Graphite-themed compact LowEndTalk: dark/light + accent picker, dense discussion rows, comment cards — with user monitoring, Pushover alerts, category watching and per-user ignore
 // @match        *://lowendtalk.com/*
 // @grant        GM_getValue
@@ -1924,7 +1924,34 @@ ul.DataList.Activities, .DataList-Search { border-color: var(--line) !important;
     box-shadow: none !important;
 }
 
-/* "View: All / Following" select box in the tab bar */
+/* "View: All / Following" select box. The site gives it a bar of its own
+   above the list; relocateViewSelect() moves it in beside the pager and
+   the then-empty bar is dropped. */
+.Tabs.letm-tabs-empty { display: none !important; }
+.PageControls .BreadcrumbsAside {
+    display: flex !important;
+    align-items: center !important;
+    position: static !important;
+    float: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+.PageControls .selectBox .selectBox-toggle {
+    display: block !important;
+    padding: 3px 8px !important;
+    border-radius: 6px !important;
+    font-size: 12px !important;
+    line-height: 1.4 !important;
+    text-decoration: none !important;
+}
+.selectBox .selectBox-content .selectBox-selectedIcon {
+    width: 12px !important;
+    height: 12px !important;
+}
+.PageControls .selectBox .selectBox-toggle:hover {
+    background: var(--bg3) !important;
+    color: var(--tx) !important;
+}
 .selectBox .selectBox-label {
     font-size: 11.5px !important;
     color: var(--tx3) !important;
@@ -4389,6 +4416,7 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
           setupIgnoreUsersOnComments();
           applyQuoteCollapse();
           setupSortUI();
+          relocateViewSelect();
           updatePostCounter();
           // Scroll to the most recent post — but only while auto-refresh is
           // still enabled. The deferred handlers below (next-frame, image
@@ -4911,6 +4939,28 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
       pager.insertBefore(wrap, pager.firstChild);
     }
     setupSortUI();
+
+    // Move the "View: All / Following" select out of its own bar and into
+    // the controls row, just left of the page buttons. The bar is hidden
+    // only when nothing else in it is showing (category pages keep their
+    // breadcrumbs there). Pages without a controls row are left alone.
+    function relocateViewSelect() {
+      var view = document.querySelector(
+        ".Tabs .BreadcrumbsAside.BreadcrumbsView",
+      );
+      var controls = document.querySelector(".PageControls");
+      if (!view || !controls) return;
+      var tabs = view.closest(".Tabs");
+      controls.insertBefore(view, controls.querySelector(".Pager"));
+      var stillShowing = Array.prototype.some.call(
+        tabs.children,
+        function (child) {
+          return child.offsetParent !== null;
+        },
+      );
+      tabs.classList.toggle("letm-tabs-empty", !stillShowing);
+    }
+    relocateViewSelect();
 
     // Render post counter bar after the page has settled (matches the
     // original post-counter userscript's 500ms delay).
