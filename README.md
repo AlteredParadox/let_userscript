@@ -11,6 +11,20 @@ A userscript that reskins [LowEndTalk](https://lowendtalk.com): a dark graphite 
 
 Updates are picked up automatically by your userscript manager (`@downloadURL` points back at this repository).
 
+### Lite version
+
+Prefer LowEndTalk's own look? **[Install lowendtalk-lite.user.js](https://raw.githubusercontent.com/AlteredParadox/let_userscript/main/lowendtalk-lite.user.js)** instead. Lite does no re-theming — the site keeps its own colours, fonts and light/dark toggle — and gives you the full-width layout plus every tool below (monitoring, alerts, ignore, quote collapsing, image limits, reading pane, post counter, sorting, auto-refresh).
+
+How much of the page lite rearranges is a choice in **Userscript Settings › Layout**:
+
+| Layout | What changes |
+|---|---|
+| **Full width only** (default) | The stock site, stretched to the window. |
+| **+ Dense rows** | Single-line discussion rows with column headers, and compact comment headers, in the site's colours. |
+| **+ Dense rows & header** | Also condenses the top bar, moving the account icons into it. |
+
+Install one script or the other, not both — they would fight over the same page. Each keeps its own settings.
+
 ## Features
 
 ### Appearance
@@ -41,6 +55,17 @@ Updates are picked up automatically by your userscript manager (`@downloadURL` p
 - **Ignore users** — an Ignore link on every comment; ignored users' posts *and quotes of them* inside other posts are replaced with a message of your choosing (default: "bla bla bla").
 
 All of it is configured from the **Userscript Settings** flyout in the monitor banner at the top of the page.
+
+## Development
+
+`lowendtalk-modern.user.js` is the single source. `lowendtalk-lite.user.js` is generated from it — never edit it by hand:
+
+```
+node build-lite.js          # rebuild lite after any change
+node build-lite.js --check  # fail if the committed lite file is stale
+```
+
+The build flips the `LETM_LITE` flag and swaps the metadata block; everything else is shared, so a fix to the main script reaches lite on the next build.
 
 ## Privacy & storage
 

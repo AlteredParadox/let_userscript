@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LowEndTalk Compact — Modern (Graphite)
 // @namespace    https://lowendtalk.com/
-// @version      4.8
+// @version      5.0
 // @description  Graphite-themed compact LowEndTalk: dark/light + accent picker, dense discussion rows, comment cards — with user monitoring, Pushover alerts, category watching and per-user ignore
 // @match        *://lowendtalk.com/*
 // @grant        GM_getValue
@@ -43,6 +43,14 @@
   "use strict";
 
   var IS_IFRAME = window !== window.top;
+
+  // Lite build switch. This file is the single source for two scripts:
+  // build-lite.js copies it to lowendtalk-lite.user.js with this flag set to
+  // true (and the metadata block swapped). Lite does no re-theming — the
+  // site keeps its own colours, fonts and light/dark mode — and only applies
+  // the full-width layout plus the features, with the amount of layout
+  // restructuring chosen by the "Layout" setting (see LAYOUT_* below).
+  var LETM_LITE = false;
 
   // --- Theme (Graphite) ---
   var LETM_ACCENTS = ["#60a96d", "#5b8def", "#a78bfa", "#f0883e"];
@@ -98,12 +106,17 @@
     quoteImageMaxHeight: 120,
     theme: "dark",
     accent: LETM_ACCENTS[0],
-    sidebarMode: "drawer", // column | drawer | hidden
+    // Lite keeps the site's own sidebar column unless told otherwise.
+    sidebarMode: LETM_LITE ? "column" : "drawer", // column | drawer | hidden
     compact: false,
+    liteLayout: "full", // lite only: full | dense | header
   };
-  var LET_STORAGE_KEY = "let-modern-settings";
-  var LET_LAST_SEEN_KEY = "let-user-monitor-last-seen";
-  var LET_LEADER_KEY = "let-poll-leader";
+  // Lite keeps its own keys so the two scripts never read each other's
+  // state through the localStorage fallback.
+  var LET_KEY_PREFIX = LETM_LITE ? "let-lite-" : "let-";
+  var LET_STORAGE_KEY = LETM_LITE ? "let-lite-settings" : "let-modern-settings";
+  var LET_LAST_SEEN_KEY = LET_KEY_PREFIX + "user-monitor-last-seen";
+  var LET_LEADER_KEY = LET_KEY_PREFIX + "poll-leader";
 
   // GM storage keeps Pushover credentials out of the site's localStorage
   // (where any on-site XSS could read them) and lets tabs observe each
@@ -238,6 +251,10 @@
             ? "hidden"
             : LET_DEFAULTS.sidebarMode,
       compact: s.compact === true,
+      liteLayout:
+        s.liteLayout === "dense" || s.liteLayout === "header"
+          ? s.liteLayout
+          : "full",
     };
   }
 
@@ -264,6 +281,16 @@
   }
 
   var letSettings = loadSettings();
+
+  // How much of the page this script restructures. The full script always
+  // does everything; lite picks a level in Userscript Settings › Layout:
+  //   full   — site layout untouched, just stretched to the window
+  //   dense  — + single-line discussion rows and compact comment headers
+  //   header — + search and account icons condensed into the top bar
+  // Read once at load: switching level reloads the page, since the dense
+  // rows and header are DOM rebuilds that can't be cleanly undone in place.
+  var LAYOUT_DENSE = !LETM_LITE || letSettings.liteLayout !== "full";
+  var LAYOUT_HEADER = !LETM_LITE || letSettings.liteLayout === "header";
   var renderIgnoredList = function () {}; // updated once settings flyout is built
 
   // Another tab saved settings — refresh our copy so a later save from this
@@ -332,6 +359,12 @@
   // accent is a single attribute/variable write, no stylesheet rebuild.
   function applyTheme() {
     var root = document.documentElement;
+    if (LETM_LITE) {
+      // No palette of our own: the lite stylesheet maps the script's colour
+      // variables onto the site's, so its light/dark toggle keeps working.
+      root.setAttribute("data-letm", "site");
+      return;
+    }
     root.setAttribute("data-letm", letSettings.theme);
     root.style.setProperty("--ac", letSettings.accent);
   }
@@ -366,6 +399,10 @@
 
     if (readingPaneOn) {
       // Reading pane splits the frame 50/50, so the panel always leaves flow.
+      // (The explicit flex matters for lite, where the site lays this row
+      // out as a grid.)
+      css +=
+        "#Body > .Row { display: flex !important; align-items: stretch !important; }";
       css += ".Column.PanelColumn { display: none !important; }";
       css +=
         ".Column.ContentColumn { flex: 0 0 50% !important; max-width: 50% !important; overflow-y: auto !important; overflow-x: hidden !important; height: calc(100vh - var(--letm-chrome)) !important; }";
@@ -381,6 +418,9 @@
       css += ".letm-colhead { display: none !important; }";
     } else if (mode === "hidden") {
       css += ".Column.PanelColumn { display: none !important; }";
+      // Give the freed panel track back to the content (site grid, lite).
+      css +=
+        "#Body > .Row { grid-template-columns: minmax(0, 1fr) !important; }";
     } else if (mode === "drawer") {
       css += ".letm-ctl, .letm-drawerbtn { display: inline-grid !important; }";
     }
@@ -807,7 +847,12 @@
   if (!IS_IFRAME) {
     document.addEventListener("click", function (e) {
       if (!letSettings.readingPane) return;
-      var link = e.target.closest(".let-title a");
+      // Dense rows carry a rebuilt .let-title; the site's own rows a .Title.
+      var link = e.target.closest(
+        LAYOUT_DENSE
+          ? ".let-title a"
+          : "ul.DataList.Discussions li.ItemDiscussion .Title a",
+      );
       if (!link) return;
       e.preventDefault();
       e.stopPropagation();
@@ -821,7 +866,7 @@
   }
 
   const style = document.createElement("style");
-  style.textContent = `
+  var LETM_CSS = `
 @import url('https://fonts.googleapis.com/css2?family=Geist:wght@400;450;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap');
 
 /* ============================ palette ============================ */
@@ -1002,7 +1047,7 @@ a:hover { color: var(--ac) !important; text-decoration: underline !important; }
     font-weight: 500 !important;
 }
 
-/* header search */
+/* ============================ header search ============================ */
 #Head .SiteSearch {
     display: block !important;
     margin-left: auto !important;
@@ -1042,7 +1087,7 @@ a:hover { color: var(--ac) !important; text-decoration: underline !important; }
 }
 #Head .SiteSearch div { align-items: stretch !important; }
 
-/* MeBox icons in the header bar */
+/* ============================ header mebox ============================ */
 #let-head-mebox {
     display: inline-flex !important;
     align-items: center !important;
@@ -1141,6 +1186,7 @@ html[data-letm="dark"] #let-head-mebox .Sprite { filter: invert(.72); }
     overflow-y: auto !important;
 }
 
+/* ============================ sidebar drawer ============================ */
 /* sidebar as a slide-over drawer */
 html.letm-drawer .Column.PanelColumn {
     position: fixed !important;
@@ -1165,7 +1211,7 @@ html.letm-drawer-open .Column.PanelColumn { transform: none; }
 }
 html.letm-drawer-open .letm-scrim { opacity: 1; pointer-events: auto; }
 
-/* sidebar contents */
+/* ============================ sidebar contents ============================ */
 .Column.PanelColumn .Box,
 .Column.PanelColumn .PanelInfo,
 .Column.PanelColumn .BoxButtons {
@@ -1303,7 +1349,7 @@ div.Headings, div.Tabs, .DiscussionsTabs, .DiscussionTabs,
     color: var(--tx) !important;
 }
 
-/* sort control */
+/* ============================ sort control ============================ */
 .let-sort-wrap {
     margin-right: auto !important;
     display: flex !important;
@@ -1329,14 +1375,16 @@ div.Headings, div.Tabs, .DiscussionsTabs, .DiscussionTabs,
 .let-sort-select { -webkit-appearance: menulist !important; appearance: menulist !important; }
 .let-sort-select:hover, .let-sort-dir:hover { border-color: var(--ac) !important; color: var(--tx) !important; }
 
-/* ============================ discussion rows ============================ */
+/* ============================ list chrome ============================ */
 .Breadcrumbs, .BreadcrumbsWrapper, #Body .HomeCrumb,
 .Column.ContentColumn > .Breadcrumbs { display: none !important; }
-
-ul.DataList.Discussions { padding: 0 !important; margin: 0 !important; border: none !important; }
 .DataList li, .DataList .Item, ul.DataList > li {
     border: none !important; box-shadow: none !important; outline: none !important;
 }
+.Discussions .DataList .Item, .Item, .Item.Read { background: transparent !important; }
+
+/* ============================ discussion rows ============================ */
+ul.DataList.Discussions { padding: 0 !important; margin: 0 !important; border: none !important; }
 ul.DataList.Discussions > li.ItemDiscussion {
     display: flex !important;
     flex-wrap: nowrap !important;
@@ -1356,8 +1404,7 @@ ul.DataList.Discussions > li.ItemDiscussion:last-child { border-bottom: none !im
 ul.DataList.Discussions > li.ItemDiscussion:hover { background: var(--bg2) !important; }
 ul.DataList.Discussions > li.Announcement,
 ul.DataList.Discussions > li.Alt,
-ul.DataList.Discussions > li.Read,
-.Discussions .DataList .Item, .Item, .Item.Read { background: transparent !important; }
+ul.DataList.Discussions > li.Read { background: transparent !important; }
 
 /* unread dot */
 ul.DataList.Discussions > li.ItemDiscussion::before {
@@ -1544,6 +1591,7 @@ ul.DataList.Discussions > li.ItemDiscussion.let-done > .Options {
     display: none !important;
 }
 
+/* ============================ category index ============================ */
 /* category header band (category pages) and the category index */
 ul.DataList.CategoryList { padding: 0 !important; margin: 0 !important; }
 ul.DataList.CategoryList > li.Item {
@@ -1628,6 +1676,7 @@ li.ItemComment > .Comment { background: transparent !important; }
     flex-wrap: wrap !important;
 }
 
+/* ============================ comment headers ============================ */
 /* two-row header: avatar beside (username + role) over (date · flag · …) */
 .Item-Header.letm-hdr {
     display: flex !important;
@@ -1677,6 +1726,7 @@ li.ItemComment > .Comment { background: transparent !important; }
     gap: 2px 10px !important;
     line-height: 1.35 !important;
 }
+/* ============================ thread view body ============================ */
 .AuthorWrap .Author { display: inline-flex !important; align-items: center !important; gap: 7px !important; }
 .CommentHeader .PhotoWrap, .AuthorWrap .PhotoWrap { width: 24px !important; height: 24px !important; }
 .CommentHeader .PhotoWrap img, .AuthorWrap .PhotoWrap img {
@@ -2639,7 +2689,7 @@ html.letm-compact .Column.PanelColumn .Box,
 html.letm-compact .Column.PanelColumn .PanelInfo,
 html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !important; }
 
-/* ============================ responsive ============================ */
+/* ============================ responsive rows ============================ */
 @media (max-width: 1360px) {
     .let-meta { grid-template-columns: max-content 106px 46px 52px 68px 96px 66px; }
 }
@@ -2652,15 +2702,7 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
     .let-meta .let-recent { grid-column: 5; }
     .let-meta .let-date { grid-column: 6; }
 }
-@media (max-width: 1000px) {
-    #Body > .Row { flex-direction: column !important; }
-    .Column.PanelColumn {
-        width: 100% !important; min-width: 0 !important; max-width: none !important;
-    }
-    html.letm-drawer .Column.PanelColumn { width: 300px !important; max-width: 300px !important; }
-}
 @media (max-width: 820px) {
-    #Head .SiteSearch input.InputBox { width: 120px !important; }
     /* rows stop being a grid down here, so the labels would line up with nothing */
     .letm-colhead { display: none !important; }
     ul.DataList.Discussions > li.ItemDiscussion { flex-wrap: wrap !important; }
@@ -2674,7 +2716,125 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
     .let-meta > * { grid-column: auto !important; }
     .let-meta .let-cat { display: inline-flex !important; }
 }
+
+/* ============================ responsive layout ============================ */
+@media (max-width: 1000px) {
+    #Body > .Row { flex-direction: column !important; }
+    .Column.PanelColumn {
+        width: 100% !important; min-width: 0 !important; max-width: none !important;
+    }
+    html.letm-drawer .Column.PanelColumn { width: 300px !important; max-width: 300px !important; }
+}
+@media (max-width: 820px) {
+    #Head .SiteSearch input.InputBox { width: 120px !important; }
+}
     `;
+
+  // Lite stylesheet: nothing from the theme, only the pieces the features
+  // and the chosen layout level need. The big sheet above is cut along its
+  // "/* ==== name ==== */" banners and the wanted sections are reassembled,
+  // so the two scripts share one set of rules.
+  function buildLiteCss() {
+    var sections = {};
+    var re = /\/\* =+ (.+?) =+ \*\//g;
+    var marks = [];
+    var m;
+    while ((m = re.exec(LETM_CSS))) {
+      marks.push({ name: m[1], start: m.index, bodyStart: re.lastIndex });
+    }
+    marks.forEach(function (mk, i) {
+      var end = i + 1 < marks.length ? marks[i + 1].start : LETM_CSS.length;
+      sections[mk.name] = LETM_CSS.slice(mk.bodyStart, end);
+    });
+
+    var want = [
+      "sidebar drawer",
+      "sort control",
+      "monitor banner",
+      "custom flyouts",
+      "settings flyout",
+      "reading pane",
+      "post counter",
+      "floating controls",
+    ];
+    if (LAYOUT_DENSE) {
+      want.push(
+        "discussion rows",
+        "comment headers",
+        "compact density",
+        "responsive rows",
+      );
+    }
+    if (LAYOUT_HEADER) want.push("header", "header mebox");
+
+    var css = want
+      .map(function (name) {
+        return sections[name] || "";
+      })
+      .join("\n")
+      // The site's own typeface stays: drop every font-family we set.
+      .replace(/font-family:[^;}]*;?/g, "");
+    return (
+      LETM_LITE_CSS +
+      css +
+      LETM_LITE_CSS_AFTER +
+      (LAYOUT_HEADER ? LETM_LITE_CSS_HEADER : "")
+    );
+  }
+
+  // Colour variables the shared rules expect, mapped onto the site's own
+  // (which already switch with its light/dark mode), plus the one change
+  // that makes the layout full width.
+  // The mapping is repeated on the monitor banner and header flyouts so
+  // they keep page colours when the condensed header (below) re-points the
+  // same variables at the site's header colours for everything else in it.
+  var LETM_LITE_CSS = `
+:root { --let-width: none; --letm-chrome: 82px; }
+:root, #let-user-monitor-banner, #Head .let-flyout {
+    --bg0: var(--let-page); --bg: var(--let-card); --bg2: var(--let-card); --bg3: var(--let-read);
+    --line: var(--let-border); --line2: var(--let-border);
+    --tx: var(--let-text); --tx2: var(--let-muted); --tx3: var(--let-muted);
+    --ac: var(--let-link);
+    --shadow: rgb(0 0 0 / 22%);
+}
+.Message img { max-width: 100% !important; height: auto !important; }
+`;
+  // Appended after the shared sections so these win at equal specificity.
+  var LETM_LITE_CSS_AFTER = `
+/* sidebar modes on the site's grid layout */
+html.letm-drawer #Body > .Row { grid-template-columns: minmax(0, 1fr) !important; }
+html.letm-drawer .Column.PanelColumn {
+    background: var(--bg2) !important;
+    overflow-y: auto !important;
+    box-sizing: border-box !important;
+}
+/* our "Ignore" link sits among the site's own meta links: match them */
+.let-ignore-link { font-size: inherit !important; color: inherit !important; }
+/* sort control sits at the left of the site's pager row */
+.PageControls:has(> .let-sort-wrap) {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-end !important;
+    gap: 10px !important;
+}
+`;
+
+  // Layout "header" only: the shared header rules paint with --bg2/--tx…,
+  // so point those at the site's header colours to keep its green bar. The
+  // site's search box is left as it is, and its shortcut group (the
+  // dark-mode toggle) keeps its corner — hence the reserved padding.
+  var LETM_LITE_CSS_HEADER = `
+#Head {
+    --bg2: var(--let-header); --bg3: var(--let-header-hover);
+    --tx: #fff; --tx2: #fff; --tx3: rgb(255 255 255 / 78%);
+    --line: transparent; --line2: transparent;
+}
+#Head .Row { padding-right: 52px !important; }
+#Head .SiteSearch { margin-left: auto !important; margin-right: 10px !important; }
+#let-head-mebox .Alert { background: #fff !important; color: var(--let-green) !important; }
+`;
+
+  style.textContent = LETM_LITE ? buildLiteCss() : LETM_CSS;
   document.documentElement.appendChild(style);
   // Re-append dynamic style AFTER main style so it wins the cascade
   document.documentElement.appendChild(dynStyle);
@@ -2720,7 +2880,7 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
   function buildGraphiteChrome() {
     // Wordmark: a small accent square ahead of the site title.
     var titleLink = document.querySelector("#Head .SiteTitle a");
-    if (titleLink && !titleLink.querySelector(".letm-logomark")) {
+    if (!LETM_LITE && titleLink && !titleLink.querySelector(".letm-logomark")) {
       var mark = document.createElement("span");
       mark.className = "letm-logomark";
       titleLink.insertBefore(mark, titleLink.firstChild);
@@ -2784,6 +2944,7 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
   // so the meta reads as a second line under the username instead of drifting
   // off to the right edge. Same markup on the OP and on every comment.
   function restructureCommentHeaders(root) {
+    if (!LAYOUT_DENSE) return;
     (root || document)
       .querySelectorAll(".Item-Header")
       .forEach(function (hdr) {
@@ -2820,7 +2981,11 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
 
       // Move MeBox icons from sidebar into header bar
       const headRow = document.querySelector("#Head .Row");
-      if (headRow && !document.getElementById("let-head-mebox")) {
+      if (
+        LAYOUT_HEADER &&
+        headRow &&
+        !document.getElementById("let-head-mebox")
+      ) {
         // Try multiple selectors to find the sidebar MeBox
         const sidebarMeBox =
           document.querySelector(".Column.PanelColumn .MeBox") ||
@@ -2948,15 +3113,15 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
                       var heading = titleLi.querySelector("strong");
                       titleLi.innerHTML = "";
                       titleLi.style.cssText =
-                        "display:flex!important;align-items:baseline!important;justify-content:space-between!important;padding:6px 12px!important;border-bottom:1px solid #252530!important;";
+                        "display:flex!important;align-items:baseline!important;justify-content:space-between!important;padding:6px 12px!important;border-bottom:1px solid var(--line)!important;";
                       if (heading) {
                         heading.style.cssText =
-                          "font-size:12px!important;color:#ccc!important;font-weight:700!important;order:1!important;";
+                          "font-size:12px!important;color:var(--tx)!important;font-weight:700!important;order:1!important;";
                         titleLi.appendChild(heading);
                       }
                       if (prefLink) {
                         prefLink.style.cssText =
-                          "font-size:10px!important;color:#666!important;font-style:italic!important;order:2!important;text-decoration:none!important;";
+                          "font-size:10px!important;color:var(--tx3)!important;font-style:italic!important;order:2!important;text-decoration:none!important;";
                         titleLi.appendChild(prefLink);
                       }
                     }
@@ -3025,7 +3190,7 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
       const search =
         document.querySelector("#Head .SiteSearch") ||
         document.querySelector(".Column.PanelColumn .SiteSearch");
-      if (headRowForSearch && search) {
+      if (LAYOUT_HEADER && headRowForSearch && search) {
         var meboxEl = document.getElementById("let-head-mebox");
         headRowForSearch.insertBefore(search, meboxEl || null);
       }
@@ -4234,9 +4399,52 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
               chkCatTransfers.checked = false;
               catIntervalInput.value = LET_DEFAULTS.catNotifIntervalSec;
               restartCatPoller();
+              var layoutChanged =
+                letSettings.liteLayout !== LET_DEFAULTS.liteLayout;
+              letSettings.liteLayout = LET_DEFAULTS.liteLayout;
               applyDynamicStyles();
               saveSettings(letSettings);
+              if (LETM_LITE && layoutChanged) window.location.reload();
             });
+
+          // Lite has no theme of its own: drop the theme controls (their
+          // handlers above stay wired to the detached nodes, harmlessly) and
+          // offer the layout level instead. The row-density controls only
+          // mean something once dense rows are on.
+          if (LETM_LITE) {
+            var liteDrop = [selTheme, swatchBox];
+            if (!LAYOUT_DENSE) liteDrop.push(chkCompact, rangeTitle, rangeMeta);
+            liteDrop.forEach(function (el) {
+              var label = el && el.closest("label");
+              if (label) label.remove();
+            });
+
+            var layoutLabel = document.createElement("label");
+            layoutLabel.appendChild(document.createTextNode("Layout "));
+            var selLayout = document.createElement("select");
+            selLayout.className = "let-inp let-sel-layout";
+            selLayout.style.width = "auto";
+            selLayout.title = "Changing this reloads the page";
+            [
+              ["full", "Full width only"],
+              ["dense", "+ Dense rows"],
+              ["header", "+ Dense rows & header"],
+            ].forEach(function (o) {
+              var opt = document.createElement("option");
+              opt.value = o[0];
+              opt.textContent = o[1];
+              selLayout.appendChild(opt);
+            });
+            selLayout.value = letSettings.liteLayout;
+            selLayout.addEventListener("change", function () {
+              letSettings.liteLayout = this.value;
+              saveSettings(letSettings);
+              window.location.reload();
+            });
+            layoutLabel.appendChild(selLayout);
+            var firstSec = flyout.querySelector(".let-sec");
+            flyout.insertBefore(layoutLabel, firstSec.nextSibling);
+          }
 
           link.addEventListener("click", function (e) {
             e.preventDefault();
@@ -4458,6 +4666,30 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
           const titleDiv = content.querySelector(".Title");
           const meta = content.querySelector(".Meta.Meta-Discussion");
 
+          // Sorting needs these whether or not the row gets rebuilt.
+          if (meta) {
+            var vc = meta.querySelector(".ViewCount .Number");
+            li.setAttribute(
+              "data-views",
+              vc ? parseInt(vc.textContent.replace(/,/g, ""), 10) || 0 : 0,
+            );
+            var cc = meta.querySelector(".CommentCount .Number");
+            li.setAttribute(
+              "data-comments",
+              cc ? parseInt(cc.textContent.replace(/,/g, ""), 10) || 0 : 0,
+            );
+            var ldt = meta.querySelector(".LastCommentDate time");
+            li.setAttribute(
+              "data-lastpost",
+              ldt ? ldt.getAttribute("datetime") || "" : "",
+            );
+          }
+          if (!LAYOUT_DENSE) {
+            // Site rows stay as they are; just mark them as processed.
+            li.classList.add("let-done");
+            return;
+          }
+
           // 1. Avatar
           const avatar = document.createElement("span");
           avatar.className = "let-avatar";
@@ -4594,31 +4826,14 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
             if (optMenu) bookmark.appendChild(optMenu);
           }
 
-          // Store sortable data on li
-          if (meta) {
-            var vc = meta.querySelector(".ViewCount .Number");
-            li.setAttribute(
-              "data-views",
-              vc ? parseInt(vc.textContent.replace(/,/g, ""), 10) || 0 : 0,
-            );
-            var cc = meta.querySelector(".CommentCount .Number");
-            li.setAttribute(
-              "data-comments",
-              cc ? parseInt(cc.textContent.replace(/,/g, ""), 10) || 0 : 0,
-            );
-            var ldt = meta.querySelector(".LastCommentDate time");
-            li.setAttribute(
-              "data-lastpost",
-              ldt ? ldt.getAttribute("datetime") || "" : "",
-            );
-          }
-
           li.appendChild(avatar);
           li.appendChild(title);
           li.appendChild(metaSpan);
           li.appendChild(bookmark);
           li.classList.add("let-done");
         });
+
+      if (!LAYOUT_DENSE) return;
 
       // Category links in the sidebar get the same dots as the rows.
       document
@@ -4945,6 +5160,8 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
     // only when nothing else in it is showing (category pages keep their
     // breadcrumbs there). Pages without a controls row are left alone.
     function relocateViewSelect() {
+      // Lite leaves the site's own bar (and its breadcrumbs) where it is.
+      if (LETM_LITE) return;
       var view = document.querySelector(
         ".Tabs .BreadcrumbsAside.BreadcrumbsView",
       );
@@ -5012,7 +5229,8 @@ html.letm-compact .Column.PanelColumn .BoxButtons { margin-bottom: 10px !importa
     foot.appendChild(row);
   }
   // Run multiple times to survive late-running page scripts that modify the footer
-  if (!IS_IFRAME) {
+  // (lite leaves the site's footer alone)
+  if (!IS_IFRAME && !LETM_LITE) {
     document.addEventListener("DOMContentLoaded", condenseFooter);
     window.addEventListener("load", function () {
       condenseFooter();
