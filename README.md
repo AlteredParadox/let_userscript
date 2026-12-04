@@ -23,6 +23,8 @@ How much of the page lite rearranges is a choice in **Userscript Settings › La
 | **+ Dense rows** | Single-line discussion rows with column headers, and compact comment headers, in the site's colours. |
 | **+ Dense rows & header** | Also condenses the top bar, moving the account icons into it. |
 
+Lite leaves the site's ads alone by default; tick **Hide Ads** in its settings to remove the sidebar banners and the banner above the footer.
+
 Install one script or the other, not both — they would fight over the same page. Each keeps its own settings.
 
 ## Features

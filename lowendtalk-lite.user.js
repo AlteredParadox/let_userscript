@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LowEndTalk Lite — Full Width + Tools
 // @namespace    https://lowendtalk.com/
-// @version      5.0
+// @version      5.1
 // @description  LowEndTalk at full width in its stock look (no re-theming), with optional dense rows and condensed header — plus user monitoring, Pushover alerts, category watching, per-user ignore, quote collapsing and image limits
 // @match        *://lowendtalk.com/*
 // @grant        GM_getValue
@@ -113,6 +113,7 @@
     sidebarMode: LETM_LITE ? "column" : "drawer", // column | drawer | hidden
     compact: false,
     liteLayout: "full", // lite only: full | dense | header
+    hideAds: false, // lite only (the full script always hides sidebar ads)
   };
   // Lite keeps its own keys so the two scripts never read each other's
   // state through the localStorage fallback.
@@ -258,6 +259,7 @@
         s.liteLayout === "dense" || s.liteLayout === "header"
           ? s.liteLayout
           : "full",
+      hideAds: s.hideAds === true,
     };
   }
 
@@ -436,6 +438,10 @@
     }
     dynStyle.textContent = css;
     document.documentElement.classList.toggle("letm-compact", !!letSettings.compact);
+    document.documentElement.classList.toggle(
+      "letm-noads",
+      LETM_LITE && !!letSettings.hideAds,
+    );
     document.documentElement.classList.toggle(
       "letm-imgshrink",
       !!letSettings.shrinkPostImages,
@@ -2811,6 +2817,15 @@ html.letm-drawer .Column.PanelColumn {
     overflow-y: auto !important;
     box-sizing: border-box !important;
 }
+/* Hide Ads (optional): the sidebar banner stack and ad-network slot, and
+   the banner above the footer links. Footer links themselves stay. */
+html.letm-noads .Column.PanelColumn .let-sidebar-stack,
+html.letm-noads .Column.PanelColumn [id^="bsap_"],
+html.letm-noads .Column.PanelColumn .bsarocks,
+html.letm-noads .Column.PanelColumn .bsarocks + br,
+html.letm-noads #Foot .let-footer-placement {
+    display: none !important;
+}
 /* our "Ignore" link sits among the site's own meta links: match them */
 .let-ignore-link { font-size: inherit !important; color: inherit !important; }
 /* sort control sits at the left of the site's pager row */
@@ -4405,6 +4420,9 @@ html.letm-drawer .Column.PanelColumn {
               var layoutChanged =
                 letSettings.liteLayout !== LET_DEFAULTS.liteLayout;
               letSettings.liteLayout = LET_DEFAULTS.liteLayout;
+              letSettings.hideAds = LET_DEFAULTS.hideAds;
+              var chkAdsReset = flyout.querySelector(".let-chk-hideads");
+              if (chkAdsReset) chkAdsReset.checked = LET_DEFAULTS.hideAds;
               applyDynamicStyles();
               saveSettings(letSettings);
               if (LETM_LITE && layoutChanged) window.location.reload();
@@ -4447,6 +4465,22 @@ html.letm-drawer .Column.PanelColumn {
             layoutLabel.appendChild(selLayout);
             var firstSec = flyout.querySelector(".let-sec");
             flyout.insertBefore(layoutLabel, firstSec.nextSibling);
+
+            var adsLabel = document.createElement("label");
+            adsLabel.appendChild(document.createTextNode("Hide Ads "));
+            var chkHideAds = document.createElement("input");
+            chkHideAds.type = "checkbox";
+            chkHideAds.className = "let-chk-hideads";
+            chkHideAds.checked = !!letSettings.hideAds;
+            chkHideAds.addEventListener("change", function () {
+              letSettings.hideAds = this.checked;
+              saveSettings(letSettings);
+              applyDynamicStyles();
+            });
+            adsLabel.appendChild(chkHideAds);
+            // After the Sidebar row, with the other page-layout choices.
+            var sidebarLabel = selSidebar.closest("label");
+            flyout.insertBefore(adsLabel, sidebarLabel.nextSibling);
           }
 
           link.addEventListener("click", function (e) {
